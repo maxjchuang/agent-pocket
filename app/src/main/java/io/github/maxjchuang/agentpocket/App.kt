@@ -2,6 +2,8 @@ package io.github.maxjchuang.agentpocket
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
@@ -12,29 +14,86 @@ import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** 全局状态：当前电脑、会话列表快照、当前页面。不引 ViewModel，够用且好懂。 */
 class AppState(context: Context) {
     val store = Store(context)
+    val appContext: Context = context.applicationContext
+
+    /* ---------- 自更新：GitHub Releases ---------- */
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updateDialog by mutableStateOf(false)
+    var updateChecking by mutableStateOf(false)
+    var updateMessage by mutableStateOf<String?>(null)
+    var updateError by mutableStateOf<String?>(null)
+    var updateProgress by mutableStateOf<Float?>(null)   // 非 null = 正在下载
+
+    /** 去 GitHub 查最新 release；有更新就弹对话框（manual=true 时会给「已是最新」之类的提示）。 */
+    suspend fun checkUpdate(manual: Boolean = false) {
+        if (updateChecking) return
+        updateChecking = true
+        if (manual) { updateMessage = null; updateError = null }
+        try {
+            val info = Updater.latestRelease()
+            val cur = Updater.currentVersion(appContext)
+            if (info != null && Updater.isNewer(info.version, cur)) {
+                update = info
+                updateDialog = true
+                updateMessage = null
+            } else if (manual) {
+                updateMessage = "已是最新版本（$cur）"
+            }
+        } catch (e: Exception) {
+            if (manual) updateError = e.message ?: "检查更新失败"
+        } finally {
+            updateChecking = false
+        }
+    }
+
+    /** 下载最新 APK → 拉起系统安装器（需要用户点一下系统弹的「安装」）。 */
+    suspend fun downloadUpdate() {
+        val info = update ?: return
+        if (updateProgress != null) return
+        updateError = null
+        updateProgress = 0f
+        try {
+            val f = Updater.download(info, appContext) { p -> updateProgress = p }
+            updateProgress = null
+            updateDialog = false
+            val started = Updater.install(appContext, f)
+            updateMessage = if (started) "已启动系统安装器…"
+            else "已下载好；请在系统设置里允许 Agent Pocket「安装未知应用」后再点一次更新"
+        } catch (e: Exception) {
+            updateProgress = null
+            updateError = e.message ?: "下载失败"
+        }
+    }
 
     var server by mutableStateOf(store.current())
     var state by mutableStateOf<StateData?>(null)
@@ -182,12 +241,54 @@ fun CodexApp() {
         }
     }
 
+    LaunchedEffect(Unit) { app.checkUpdate(manual = false) }   // 启动时自动看一眼 GitHub 有没有新版本
+
     val server = app.server
     when {
         server == null -> ConnectScreen(app)
         app.threadId != null -> ChatScreen(app, app.threadId!!)
         else -> MainScaffold(app)
     }
+
+    if (app.updateDialog && app.update != null) UpdateDialog(app)
+}
+
+/** 「发现新版本 vX」对话框：下载进度 + 下载并安装。 */
+@Composable
+private fun UpdateDialog(app: AppState) {
+    val info = app.update ?: return
+    val scope = rememberCoroutineScope()
+    val p = app.updateProgress
+    AlertDialog(
+        onDismissRequest = { if (p == null) app.updateDialog = false },
+        title = { Text("发现新版本 ${info.tag}") },
+        text = {
+            Column {
+                if (info.notes.isNotBlank()) {
+                    Text(info.notes.take(800), style = MaterialTheme.typography.bodySmall)
+                }
+                if (p != null) {
+                    LinearProgressIndicator(
+                        progress = { p },
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    )
+                    Text("正在下载… ${(p * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                }
+                app.updateError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { scope.launch { app.downloadUpdate() } },
+                enabled = p == null,
+            ) { Text(if (p != null) "正在下载…" else "下载并安装") }
+        },
+        dismissButton = {
+            TextButton(onClick = { app.updateDialog = false }, enabled = p == null) { Text("稍后") }
+        },
+    )
 }
 
 private data class TabItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val iconSelected: androidx.compose.ui.graphics.vector.ImageVector)
