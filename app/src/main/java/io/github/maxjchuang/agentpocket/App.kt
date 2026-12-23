@@ -53,6 +53,7 @@ class AppState(context: Context) {
     var updateMessage by mutableStateOf<String?>(null)
     var updateError by mutableStateOf<String?>(null)
     var updateProgress by mutableStateOf<Float?>(null)   // 非 null = 正在下载
+    var updateCheckedOk by mutableStateOf(false)          // 这次 checkUpdate 是否真的连上了 GitHub
 
     /** 去 GitHub 查最新 release；有更新就弹对话框（manual=true 时会给「已是最新」之类的提示）。 */
     suspend fun checkUpdate(manual: Boolean = false) {
@@ -61,6 +62,7 @@ class AppState(context: Context) {
         if (manual) { updateMessage = null; updateError = null }
         try {
             val info = Updater.latestRelease()
+            updateCheckedOk = true
             val cur = Updater.currentVersion(appContext)
             if (info != null && Updater.isNewer(info.version, cur)) {
                 update = info
@@ -70,6 +72,7 @@ class AppState(context: Context) {
                 updateMessage = "已是最新版本（$cur）"
             }
         } catch (e: Exception) {
+            updateCheckedOk = false
             if (manual) updateError = e.message ?: "检查更新失败"
         } finally {
             updateChecking = false
@@ -81,6 +84,15 @@ class AppState(context: Context) {
         val info = update ?: return
         if (updateProgress != null) return
         updateError = null
+        // 上次下好了但当时还没给「安装未知应用」权限？直接复用这个 APK，不用再下一遍
+        val cached = java.io.File(java.io.File(appContext.filesDir, "updates"), info.apkName.ifBlank { "agent-pocket.apk" })
+        if (cached.exists() && (info.size <= 0 || cached.length() == info.size)) {
+            updateDialog = false
+            val started = Updater.install(appContext, cached)
+            updateMessage = if (started) "已启动系统安装器…"
+            else "已下载好；请在系统设置里允许 Agent Pocket「安装未知应用」后再点一次更新"
+            return
+        }
         updateProgress = 0f
         try {
             val f = Updater.download(info, appContext) { p -> updateProgress = p }
@@ -241,7 +253,16 @@ fun CodexApp() {
         }
     }
 
-    LaunchedEffect(Unit) { app.checkUpdate(manual = false) }   // 启动时自动看一眼 GitHub 有没有新版本
+    // 启动时自动看一眼 GitHub 有没有新版本；没连上（网络抖动）就隔 15s 再试，最多 3 次
+    LaunchedEffect(Unit) {
+        var attempt = 0
+        while (attempt < 3) {
+            app.checkUpdate(manual = false)
+            attempt++
+            if (app.update != null || app.updateCheckedOk) break
+            if (attempt < 3) delay(15_000)
+        }
+    }
 
     val server = app.server
     when {
