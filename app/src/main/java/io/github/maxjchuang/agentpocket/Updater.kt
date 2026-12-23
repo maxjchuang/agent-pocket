@@ -23,6 +23,7 @@ data class UpdateInfo(
     val apkUrl: String,
     val apkName: String,
     val size: Long,
+    val apiUrl: String = "",   // assets[].url（api.github.com，可带 Accept: application/octet-stream 下载）
 )
 
 /**
@@ -74,6 +75,7 @@ object Updater {
             val notes = j.optString("body", "")
             val assets = j.optJSONArray("assets") ?: JSONArray()
             var url = ""
+            var apiUrl = ""
             var name = ""
             var size = 0L
             for (i in 0 until assets.length()) {
@@ -81,41 +83,62 @@ object Updater {
                 val n = a.optString("name", "")
                 if (n.endsWith(".apk", ignoreCase = true)) {
                     url = a.optString("browser_download_url", "")
+                    apiUrl = a.optString("url", "")
                     name = n
                     size = a.optLong("size", 0)
                     if (n.contains("agent-pocket")) break
                 }
             }
             if (url.isEmpty()) return@withContext null
-            UpdateInfo(version = tag.trimStart('v', 'V'), tag = tag, notes = notes, apkUrl = url, apkName = name, size = size)
+            UpdateInfo(version = tag.trimStart('v', 'V'), tag = tag, notes = notes, apkUrl = url, apkName = name, size = size, apiUrl = apiUrl)
         }
     }
 
-    /** 下载到 filesDir/updates/，边下边报进度（0f..1f）。 */
+    private fun fetchInto(url: String, accept: String?, info: UpdateInfo, out: File, onProgress: (Float) -> Unit) {
+        val b = Request.Builder().url(url).header("User-Agent", UA)
+        if (accept != null) b.header("Accept", accept)
+        http.newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw ApiException("下载失败：HTTP ${resp.code}")
+            val body = resp.body ?: throw ApiException("下载失败：空响应")
+            val total = body.contentLength().takeIf { it > 0 } ?: info.size
+            body.byteStream().use { inp ->
+                out.outputStream().use { o ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var n = inp.read(buf)
+                    while (n > 0) {
+                        o.write(buf, 0, n)
+                        done += n
+                        if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                        n = inp.read(buf)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 下载到 filesDir/updates/，边下边报进度（0f..1f）。
+     * 两条路都试：① assets[].url（api.github.com + Accept: application/octet-stream，302 到对象存储）
+     * ② browser_download_url（github.com/releases/download/…）。公司/家里网络经常只有一条通。
+     */
     suspend fun download(info: UpdateInfo, context: Context, onProgress: (Float) -> Unit = {}): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.filesDir, "updates").apply { mkdirs() }
             val out = File(dir, info.apkName.ifBlank { "agent-pocket.apk" })
-            val req = Request.Builder().url(info.apkUrl).header("User-Agent", UA).build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw ApiException("下载失败：HTTP ${resp.code}")
-                val body = resp.body ?: throw ApiException("下载失败：空响应")
-                val total = body.contentLength().takeIf { it > 0 } ?: info.size
-                body.byteStream().use { inp ->
-                    out.outputStream().use { o ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var n = inp.read(buf)
-                        while (n > 0) {
-                            o.write(buf, 0, n)
-                            done += n
-                            if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
-                            n = inp.read(buf)
-                        }
-                    }
+            val candidates = ArrayList<Pair<String, String?>>()
+            if (info.apiUrl.isNotBlank()) candidates.add(info.apiUrl to "application/octet-stream")
+            if (info.apkUrl.isNotBlank()) candidates.add(info.apkUrl to null)
+            var lastErr: Exception? = null
+            for ((url, accept) in candidates) {
+                try {
+                    fetchInto(url, accept, info, out, onProgress)
+                    return@withContext out
+                } catch (e: Exception) {
+                    lastErr = e
                 }
             }
-            out
+            throw lastErr ?: ApiException("下载失败")
         }
 
     /**
