@@ -1,0 +1,3 @@
+# ~/.config/codex-monitor/watchdog.conf
+url="http://10.37.79.129:3090"
+name="mac"
