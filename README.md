@@ -17,6 +17,31 @@
   （电脑地址、token、看门狗地址都在里面）。
 - 之后的数据层就是 2.1 的直连 codex app-server 那一套，见下文。
 
+## 应用内更新（2.3+）
+
+不用再插线 adb：App 自己去 GitHub Releases 看有没有新版，下载 APK 并拉起系统安装器。
+
+- 启动时静默 `GET https://api.github.com/repos/maxjchuang/agent-pocket/releases/latest`，
+  若 tag 版本号比当前 `versionName` 新 → 弹「发现新版本 vX」对话框 →「下载并安装」。
+  失败（网络抖动）隔 15s 重试，最多 3 次；`我的` → 关于 →「检查更新」可手动查（会提示「已是最新版本（X）」/错误）。
+- 下载：先试 `assets[].url`（api.github.com + `Accept: application/octet-stream`，302 到对象存储），
+  不行再退回 `browser_download_url`；存 `filesDir/updates/`，对话框里有进度；
+  同版本 APK 已经下完整（size 相等）就复用，不重复下载（授权后重试即时）。
+- 安装：`FileProvider`（authority = `${applicationId}.fileprovider`，`res/xml/file_paths.xml` → `files-path updates/`）
+  + `ACTION_VIEW` + `application/vnd.android.package-archive`；Manifest 里加了 `REQUEST_INSTALL_PACKAGES`。
+  第一次要「安装未知应用」权限：会自动跳到系统设置页，打开开关回来再点一次即可（之后不再需要）。
+- 超时：connect 15s / read 60s / call 90s。
+
+### 实测（小米 13）
+
+- **2.3 → 2.4 完整走通**：弹窗「发现新版本 v2.4」→ 点「下载并安装」→ 进度 0→100% → 系统安装器
+  「版本 2.3 → 2.4 / 安装来源：Agent Pocket」→ 安装 → 变成 2.4，数据还在、已连接。
+  首次触发了「安装未知应用 → 危险提示」授权流程（之后不用）。
+- 2.4 → 2.5 时 GitHub 网络抖动（`failed to connect to github.com:443`）连续失败，改用 adb 装 2.5；
+  2.5 起加了下载 fallback / 复用已下载的 APK / 超时放宽。
+- 2.7 实测启动自动检查：logcat `AgentPocketUpdate: check start manual=false → latest=v2.7 current=2.7`；
+  手动检查显示「已是最新版本（2.7）」。注：GitHub API 在刚发 release 的头几十秒可能还返回旧版本，属正常延迟。
+
 ## 路线图：多 agent
 
 现在只接了 Codex：`AppServer.kt`（WebSocket JSON-RPC 2.0）+ `AppServerApi.kt`（协议 → 界面模型）。
