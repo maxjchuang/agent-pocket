@@ -34,8 +34,9 @@ object Updater {
     private const val UA = "agent-pocket-android"
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
         .build()
 
     fun currentVersion(context: Context): String = try {
