@@ -60,10 +60,12 @@ class AppState(context: Context) {
         if (updateChecking) return
         updateChecking = true
         if (manual) { updateMessage = null; updateError = null }
+        android.util.Log.d("AgentPocketUpdate", "check start manual=$manual")
         try {
             val info = Updater.latestRelease()
             updateCheckedOk = true
             val cur = Updater.currentVersion(appContext)
+            android.util.Log.d("AgentPocketUpdate", "latest=${info?.tag} current=$cur")
             if (info != null && Updater.isNewer(info.version, cur)) {
                 update = info
                 updateDialog = true
@@ -73,6 +75,7 @@ class AppState(context: Context) {
             }
         } catch (e: Exception) {
             updateCheckedOk = false
+            android.util.Log.d("AgentPocketUpdate", "error: ${e.message}")
             if (manual) updateError = e.message ?: "检查更新失败"
         } finally {
             updateChecking = false
