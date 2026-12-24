@@ -620,10 +620,13 @@ object AppServerApi {
         val arr = res.optJSONArray("data") ?: JSONArray()
         val list = ArrayList<SessionItem>()
         val now = nowSec()
+        // app-server 的 thread/list 偶尔会把同一个 thread 返回两次（置顶/分组切换后见过）。
+        // 直接拿去当 LazyColumn 的 key 会崩：Key "…" was already used。这里按 id 去重。
+        val seenIds = HashSet<String>()
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val id = t.str("id")
-            if (id.isBlank()) continue
+            if (id.isBlank() || !seenIds.add(id)) continue
             var lastTurn: JSONObject? = null
             try {
                 val tl = AppServer.call(server, "thread/turns/list",
