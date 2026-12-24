@@ -42,6 +42,15 @@
 - 2.7 实测启动自动检查：logcat `AgentPocketUpdate: check start manual=false → latest=v2.7 current=2.7`；
   手动检查显示「已是最新版本（2.7）」。注：GitHub API 在刚发 release 的头几十秒可能还返回旧版本，属正常延迟。
 
+## 修复：启动闪退（2.8）
+
+- 现象：一启动就闪退。logcat：`IllegalArgumentException: Key "01a2a25c-…" was already used. If you are using LazyColumn/Row…`。
+- 原因：codex app-server 的 `thread/list` 把同一个 thread（「豆包 Base SDK GridView 技术文档」，置顶分组）**返回了两次**；
+  `HomeScreen` 的 `items(..., key = { it.id })` / `SessionsScreen` 遇到重复 key 直接抛异常 → 崩溃。
+  （不是 App 自己数据错乱，但客户端必须容忍这种重复。）
+- 修：`AppServerApi.state()` 里按 thread id 去重（`seenIds`），12 条 → 11 条会话；会话列表恢复正常、不再闪退。
+- 真机（小米 13）：2.8 覆盖安装后冷启动正常，首页/会话 tab 都能打开。
+
 ## 路线图：多 agent
 
 现在只接了 Codex：`AppServer.kt`（WebSocket JSON-RPC 2.0）+ `AppServerApi.kt`（协议 → 界面模型）。
