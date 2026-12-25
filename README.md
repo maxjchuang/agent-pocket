@@ -6,6 +6,13 @@
 - versionName **2.2**，versionCode 4，minSdk 24，targetSdk 34
 - Kotlin + Jetpack Compose + Material 3，底部 4 个 tab：首页 / 会话 / 电脑 / 我的
 
+## 设计资料（v2.9）
+
+- 设计标准：可交互原型 [docs/design-compare/prototype.html](docs/design-compare/prototype.html)（浏览器打开）
+- 设计交互文档：[docs/design-compare/design-spec-v2.9.md](docs/design-compare/design-spec-v2.9.md)
+- 实施落地计划：[docs/design-compare/implementation-plan-v2.9.md](docs/design-compare/implementation-plan-v2.9.md)
+- 官方 Codex 手机端调研 / 截图对照 / 索引：[docs/design-compare/README.md](docs/design-compare/README.md)
+
 ## 2.2：改名（codex-monitor → Agent Pocket）
 
 - 仓库/目录 `codex-monitor-native` → `agent-pocket`；app 名「Codex 监控」→「Agent Pocket」；

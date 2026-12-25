@@ -1,0 +1,1853 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Agent Pocket · UX/UI 设计稿 v2.9（可交互）</title>
+<style>
+/* ============================== page ============================== */
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif;
+  background:radial-gradient(1200px 800px at 15% -5%, #f7f7f9 0%, #ebebee 50%, #e4e4e7 100%);
+  color:#171717; -webkit-font-smoothing:antialiased; min-height:100vh;
+}
+button{font-family:inherit}
+.stage{display:flex; justify-content:center; align-items:flex-start; gap:56px; padding:28px 28px 60px; max-width:1240px; margin:0 auto;}
+
+/* ============================== review panel ============================== */
+.panel{width:410px; flex:0 0 410px; position:sticky; top:24px; max-height:calc(100vh - 40px); overflow-y:auto; padding-right:4px;}
+.panel::-webkit-scrollbar{width:6px}
+.panel::-webkit-scrollbar-thumb{background:#cfcfd4;border-radius:3px}
+.kicker{font-size:11px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; color:#8b8b92;}
+.panel h1{font-size:30px; line-height:1.28; letter-spacing:-.02em; margin:10px 0 12px; font-weight:750;}
+.panel h1 em{font-style:normal; color:#8b8b92; font-weight:600;}
+.lead{font-size:14px; line-height:1.62; color:#5f6167; margin:0 0 22px;}
+.p-sec{margin:0 0 20px;}
+.p-label{font-size:11px; font-weight:700; letter-spacing:.12em; color:#8b8b92; text-transform:uppercase; margin-bottom:8px;}
+.p-seg{display:inline-flex; background:#fff; border-radius:12px; padding:3px; gap:2px; box-shadow:0 1px 2px rgba(0,0,0,.06), 0 0 0 1px rgba(0,0,0,.04);}
+.p-seg button{border:0; background:transparent; padding:8px 16px; border-radius:9px; font-size:13px; font-weight:650; color:#5f6167; cursor:pointer; display:flex; align-items:center; gap:7px;}
+.p-seg button.on{background:#141414; color:#fff;}
+.p-sw{width:12px; height:12px; border-radius:50%; display:inline-block;}
+.p-sw.l{background:#f7f7f5; box-shadow:0 0 0 1px #c9c9cd;}
+.p-sw.d{background:#1e1e21; box-shadow:0 0 0 1px #555;}
+.jumps{display:grid; grid-template-columns:1fr 1fr; gap:7px;}
+.jumps button{border:1px solid #d7d7db; background:#fff; color:#222; border-radius:10px; padding:8px 10px; font-size:12.5px; font-weight:600; text-align:left; cursor:pointer; line-height:1.3;}
+.jumps button:hover{background:#141414; color:#fff; border-color:#141414;}
+.bullets{margin:0; padding-left:18px; font-size:13px; line-height:1.68; color:#3c3e43;}
+.bullets li{margin-bottom:6px;}
+.bullets b{color:#111;}
+.hintbox{background:#fff; border:1px solid #dcdce0; border-radius:14px; padding:12px 14px; font-size:12.5px; line-height:1.7; color:#44464c;}
+.hintbox code{background:#f1f1f3; padding:1px 5px; border-radius:5px; font-size:11.5px;}
+details.p-sec summary{cursor:pointer; font-size:12px; font-weight:700; letter-spacing:.06em; color:#8b8b92; text-transform:uppercase; list-style:none; margin-bottom:8px;}
+details.p-sec summary::-webkit-details-marker{display:none}
+details.p-sec summary:after{content:" ＋";}
+details.p-sec[open] summary:after{content:" －";}
+.resetbtn{margin-top:8px; border:1px solid #d7d7db; background:transparent; border-radius:10px; padding:8px 12px; font-size:12.5px; font-weight:600; color:#444; cursor:pointer;}
+.resetbtn:hover{background:#fff;}
+.underphone{margin-top:22px; text-align:center; font-size:12px; color:#8b8b92; line-height:1.6;}
+@media (max-width: 980px){
+  .stage{flex-direction:column; align-items:center; gap:28px;}
+  .panel{width:min(560px, 92vw); flex:none; position:static; max-height:none;}
+}
+@media (max-width: 460px){
+  .stage{padding:16px 0 40px;}
+  .panel{padding:0 18px;}
+}
+
+/* ============================== phone ============================== */
+.device-wrap{flex:0 0 auto;}
+.phone{
+  position:relative; width:390px; height:844px; border-radius:54px; overflow:hidden;
+  display:flex; flex-direction:column;
+  box-shadow:0 0 0 10px #1c1c1e, 0 0 0 12px #3a3a3d, 0 34px 70px rgba(0,0,0,.32), 0 12px 24px rgba(0,0,0,.18);
+  background:var(--bg); color:var(--text);
+  transition:background .25s, color .25s;
+}
+.phone[data-theme="light"]{
+  --bg:#F7F7F5; --surface:#FFFFFF; --surface2:#EFEFEC; --text:#111211; --muted:#73747a;
+  --faint:#a1a2a8; --border:#E5E5E1; --hover:#EFEFEC; --code-bg:#F2F2EF;
+  --amber:#A85B00; --amber-bg:#FFF3DD; --amber-line:#F0D6A6;
+  --blue:#2563EB; --blue-bg:#EAF1FF;
+  --green:#0A8A48; --green-bg:#E7F5EC;
+  --red:#D92D20; --red-bg:#FDECEA;
+  --tab-bg:rgba(250,250,248,.94);
+  --shadow-card:0 1px 2px rgba(0,0,0,.04);
+}
+.phone[data-theme="dark"]{
+  --bg:#161618; --surface:#1E1E21; --surface2:#29292D; --text:#F1F1F2; --muted:#9B9CA3;
+  --faint:#6F7076; --border:#333337; --hover:#252529; --code-bg:#232326;
+  --amber:#FFB65C; --amber-bg:#33260F; --amber-line:#5A4320;
+  --blue:#8AB4FF; --blue-bg:#1B2942;
+  --green:#4CD07D; --green-bg:#12281C;
+  --red:#FF6B61; --red-bg:#361B19;
+  --tab-bg:rgba(22,22,24,.94);
+  --shadow-card:0 1px 2px rgba(0,0,0,.3);
+}
+.statusbar{height:44px; flex:0 0 44px; display:flex; align-items:center; justify-content:space-between; padding:6px 26px 0 30px; font-size:14px; font-weight:650; letter-spacing:.2px;}
+.stime{padding-top:2px;}
+.sicons{display:flex; align-items:center; gap:5px; padding-top:2px;}
+.screens{position:relative; flex:1 1 auto; min-height:0;}
+.screen{position:absolute; inset:0; display:none; flex-direction:column; min-height:0;}
+.screen.is-active{display:flex;}
+
+.topbar{display:flex; align-items:center; justify-content:space-between; gap:4px; min-height:48px; padding:2px 10px; flex:0 0 auto;}
+.iconbtn{width:40px; height:40px; border-radius:50%; border:0; background:transparent; color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; flex:0 0 40px; padding:0;}
+.iconbtn:hover{background:var(--surface2);}
+.iconbtn:active{transform:scale(.94);}
+.topbar-title{border:0; background:transparent; color:var(--text); font-size:17px; font-weight:650; letter-spacing:.1px; display:flex; align-items:center; gap:5px; padding:8px 12px; border-radius:12px; cursor:pointer;}
+.topbar-title:hover{background:var(--surface2);}
+.topbar-title .tchev{opacity:.55;}
+.w40{width:40px; height:40px; flex:0 0 40px;}
+
+.scroll{flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;}
+.scroll::-webkit-scrollbar{display:none;}
+
+/* chips */
+.chips{display:flex; gap:8px; overflow-x:auto; padding:6px 16px 12px; scrollbar-width:none;}
+.chips::-webkit-scrollbar{display:none;}
+.chips.pad0{padding:0 0 12px;}
+.chip{border:0; background:var(--surface2); color:var(--text); border-radius:999px; padding:8px 14px; font-size:14px; font-weight:600; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; cursor:pointer; line-height:1.1;}
+.chip:hover{filter:brightness(.97);}
+.chip.on{background:var(--text); color:var(--bg);}
+.chip.sm{padding:5px 10px; font-size:12px; font-weight:600; gap:4px;}
+.chip.dim{opacity:.4; cursor:default;}
+.qdot{width:6px; height:6px; border-radius:50%; background:#00B73E; display:inline-block; flex:0 0 6px;}
+.qdot.off{background:var(--faint);}
+.chip .offlbl{font-size:11px; opacity:.7;}
+
+/* left drawer */
+.drawer-backdrop{position:absolute; inset:0; background:rgba(0,0,0,.36); opacity:0; pointer-events:none; transition:opacity .2s; z-index:44;}
+.drawer-backdrop.on{opacity:1; pointer-events:auto;}
+.drawer{position:absolute; top:0; left:0; bottom:0; width:78%; max-width:300px; z-index:45; background:var(--surface); color:var(--text); transform:translateX(-105%); transition:transform .28s cubic-bezier(.2,.8,.2,1); box-shadow:12px 0 40px rgba(0,0,0,.22); padding:56px 14px 24px; display:flex; flex-direction:column; overflow-y:auto;}
+.drawer.open{transform:translateX(0);}
+.dhead{display:flex; align-items:center; gap:11px; padding:0 8px 16px;}
+.dlogo{width:38px; height:38px; border-radius:12px; background:var(--text); color:var(--bg); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:15px; letter-spacing:.5px;}
+.dname{font-size:16px; font-weight:700;}
+.dsub{font-size:11.5px; color:var(--muted); margin-top:2px;}
+.dsec{font-size:11px; font-weight:700; letter-spacing:.12em; color:var(--faint); padding:14px 8px 6px;}
+.drow{display:flex; align-items:center; gap:10px; width:100%; border:0; background:transparent; color:var(--text); text-align:left; padding:10px 8px; border-radius:12px; font-size:14.5px; cursor:pointer;}
+.drow:hover{background:var(--hover);}
+.drow.on{background:var(--surface2);}
+.drow .dico{width:24px; display:flex; justify-content:center; color:var(--muted);}
+.drow .dright{margin-left:auto; font-size:12px; color:var(--muted);}
+
+/* sections */
+.sec{display:flex; align-items:baseline; justify-content:space-between; margin:20px 2px 8px;}
+.sec.tight{margin-top:16px;}
+.sec h2{font-size:15px; font-weight:700; letter-spacing:.1px; margin:0;}
+.sec .cnt{font-size:12px; color:var(--muted); font-weight:600;}
+.empty{padding:36px 10px; text-align:center; color:var(--muted); font-size:14px;}
+
+/* waiting cards */
+.wcard{border-radius:18px; padding:13px 15px 13px; background:var(--amber-bg); border:1px solid var(--amber-line); margin-bottom:10px;}
+.eyebrow{display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--amber); letter-spacing:.2px;}
+.dot{width:7px; height:7px; border-radius:50%; background:var(--amber); display:inline-block; flex:0 0 7px;}
+.dot.ok{background:var(--green);}
+.dot.gray{background:var(--faint);}
+.wtitle{font-size:16px; font-weight:650; line-height:1.35; margin:7px 0 3px; cursor:pointer; color:var(--text);}
+.wq{margin:0 0 9px; font-size:14px; color:var(--muted); line-height:1.5;}
+.opt{width:100%; display:flex; align-items:center; gap:9px; text-align:left; border:1px solid var(--amber-line); background:transparent; color:var(--text); border-radius:11px; padding:9px 11px; font-size:13.5px; font-weight:550; cursor:pointer; margin-bottom:6px;}
+.opt:hover{background:rgba(255,255,255,.35);}
+.phone[data-theme="dark"] .opt:hover{background:rgba(255,255,255,.05);}
+.optno{width:19px; height:19px; border-radius:6px; background:var(--amber); color:var(--amber-bg); font-size:11px; font-weight:800; display:flex; align-items:center; justify-content:center; flex:0 0 19px;}
+.wfoot{display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); margin-top:8px;}
+.go{color:var(--amber); font-weight:650; cursor:pointer;}
+.cmdmini{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:12px; background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:7px 9px; margin:0 0 9px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.wactions{display:flex; align-items:center; gap:7px;}
+.abtn{border:0; background:var(--text); color:var(--bg); border-radius:999px; padding:7px 13px; font-size:13px; font-weight:650; cursor:pointer;}
+.abtn:active{transform:scale(.97);}
+.abtn.ghost{background:transparent; color:var(--text); box-shadow:inset 0 0 0 1px var(--border);}
+.abtn.ghost:hover{background:var(--surface2);}
+.denybtn{border:0; background:transparent; color:var(--red); font-size:13px; font-weight:600; cursor:pointer; padding:8px 4px;}
+.abtn.wide{width:100%; padding:13px; font-size:15px; border-radius:14px;}
+
+/* rows */
+.row{display:flex; align-items:center; gap:11px; padding:9px 6px; border-radius:14px; cursor:pointer;}
+.row:hover{background:var(--hover);}
+.row .ricon{width:24px; height:24px; flex:0 0 24px; display:flex; align-items:center; justify-content:center;}
+.rspin{width:16px; height:16px; border-radius:50%; border:2px solid var(--border); border-top-color:var(--blue); animation:spin 1s linear infinite; display:block;}
+@keyframes spin{to{transform:rotate(360deg)}}
+.row-main{flex:1 1 auto; min-width:0;}
+.r-title{font-size:15.5px; font-weight:600; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.r-sub{font-size:12.5px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.r-end{font-size:12px; color:var(--faint); flex:0 0 auto; white-space:nowrap; padding-left:4px;}
+.pinlbl{font-size:10px; font-weight:700; color:var(--muted); border:1px solid var(--border); border-radius:5px; padding:0 4px; margin-left:5px; vertical-align:1px;}
+
+/* tab bar */
+.tabbar{flex:0 0 auto; display:flex; align-items:center; justify-content:space-around; padding:6px 8px 18px; background:var(--tab-bg); border-top:1px solid var(--border); backdrop-filter:blur(14px);}
+.tabbtn{position:relative; border:0; background:transparent; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:3px; padding:5px 18px 0; border-radius:14px; cursor:pointer;}
+.tabbtn .tlabel{font-size:10.5px; font-weight:650; letter-spacing:.2px;}
+.tabbtn.on{color:var(--text);}
+.tabbtn .tico{display:flex; padding:4px 16px; border-radius:999px;}
+.tabbtn.on .tico{background:var(--surface2);}
+.tabbtn .badge{position:absolute; top:0; right:10px; min-width:16px; height:16px; border-radius:8px; background:var(--amber); color:var(--amber-bg); font-size:10px; font-weight:800; display:none; align-items:center; justify-content:center; padding:0 4px; border:2px solid var(--bg);}
+.tabbtn .badge.on{display:flex;}
+.homebar{position:absolute; left:50%; bottom:7px; width:128px; height:5px; border-radius:3px; background:var(--text); opacity:.28; transform:translateX(-50%); pointer-events:none;}
+
+/* chat */
+.topmid-chat{display:flex; flex-direction:column; align-items:center; min-width:0; flex:1 1 auto; padding:0 4px;}
+.ctitle{font-size:15.5px; font-weight:650; max-width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.csub{font-size:11px; color:var(--muted); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px;}
+#chatBody{padding:4px 16px 24px;}
+.msg{display:flex; flex-direction:column; margin:0 0 14px;}
+.msg.user{align-items:flex-end;}
+.bubble{max-width:84%; background:var(--surface2); color:var(--text); border-radius:20px 20px 6px 20px; padding:10px 14px; font-size:14.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word;}
+.mtag{font-size:10.5px; font-weight:700; color:var(--blue); margin:0 4px 3px; letter-spacing:.2px;}
+.md{font-size:14.5px; line-height:1.62; color:var(--text); margin:0 2px 12px;}
+.md p{margin:0 0 8px;}
+.md b{font-weight:650;}
+.md code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:12.5px; background:var(--code-bg); padding:1.5px 5px; border-radius:5px;}
+.workblock{margin:0 0 10px;}
+.worktoggle{display:inline-flex; align-items:center; gap:4px; border:0; background:transparent; color:var(--muted); font-size:12.5px; font-weight:600; padding:3px 0; cursor:pointer;}
+.worktoggle:hover{color:var(--text);}
+.wtri{display:inline-flex; transition:transform .16s ease;}
+.workblock.open .wtri{transform:rotate(90deg);}
+.workbody{display:none; margin:5px 0 4px 9px; padding-left:13px; border-left:1.5px solid var(--border);}
+.workblock.open .workbody{display:block;}
+.wstep{font-size:12px; color:var(--muted); line-height:1.85;}
+.wlink{border:0; background:transparent; color:var(--blue); font-size:12px; font-weight:650; padding:3px 0; cursor:pointer;}
+
+.qcard{border-radius:16px; background:var(--amber-bg); border:1px solid var(--amber-line); padding:13px 14px; margin:2px 0 12px;}
+.qcard.done{background:var(--surface); border-color:var(--border);}
+.qcard.deny{background:var(--surface); border-color:var(--border);}
+.qtitle{font-size:15px; font-weight:650; line-height:1.4; margin:6px 0 8px;}
+.qhint{font-size:11.5px; color:var(--muted); margin-top:6px;}
+.cmd{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:12px; line-height:1.55; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:9px 10px; margin:0 0 8px; white-space:pre-wrap; word-break:break-word; color:var(--text);}
+.qmeta{font-size:11.5px; color:var(--muted); margin-bottom:9px;}
+.btnrow{display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:6px;}
+.answerline{font-size:14px; font-weight:600; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:8px 10px;}
+
+.liverow{display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); padding:2px 2px 12px;}
+.stoplink{margin-left:auto; border:0; background:transparent; color:var(--red); font-size:12.5px; font-weight:650; cursor:pointer; padding:4px 2px;}
+
+.filecard{width:100%; display:flex; align-items:center; gap:10px; text-align:left; border:1px solid var(--border); background:var(--surface); border-radius:16px; padding:11px 12px; margin:2px 0 12px; cursor:pointer; color:var(--text);}
+.filecard:hover{background:var(--hover);}
+.fcico{width:34px; height:34px; border-radius:10px; background:var(--surface2); display:flex; align-items:center; justify-content:center; flex:0 0 34px; color:var(--muted);}
+.fcmain{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px;}
+.fctop{font-size:14px; font-weight:650;}
+.fcsub{font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.add{color:var(--green); font-weight:650;}
+.del{color:var(--red); font-weight:650;}
+.fcarr{color:var(--faint); display:flex;}
+
+.errbox{border-radius:12px; border:1px solid rgba(217,45,32,.3); background:var(--red-bg); color:var(--red); padding:10px 12px; font-size:13px; line-height:1.55; margin:0 0 10px;}
+.errbox code{font-family:ui-monospace,Menlo,monospace; font-size:12px;}
+
+/* composer */
+.composer{flex:0 0 auto; padding:6px 12px 10px; background:var(--bg);}
+.composer.compact{padding:8px 16px 20px;}
+.planhint{font-size:11.5px; color:var(--blue); font-weight:600; margin:0 4px 6px;}
+.modeseg{display:inline-flex; background:var(--surface2); border-radius:10px; padding:2px; gap:2px; margin:0 2px 8px;}
+.modeseg button{border:0; background:transparent; color:var(--muted); font-size:12px; font-weight:650; padding:5px 12px; border-radius:8px; cursor:pointer;}
+.modeseg button.on{background:var(--text); color:var(--bg);}
+.modehint{font-size:11px; color:var(--faint); margin-left:8px; vertical-align:middle;}
+.queuedline{display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--surface2); border-radius:10px; padding:6px 10px; font-size:12px; color:var(--muted); margin:0 2px 6px;}
+.queuedline button{border:0; background:transparent; color:var(--muted); font-size:12px; font-weight:650; cursor:pointer;}
+.cfield{display:flex; align-items:flex-end; gap:8px; border:1px solid var(--border); background:var(--surface); border-radius:24px; padding:8px 8px 8px 16px; box-shadow:var(--shadow-card);}
+.cfield textarea{flex:1 1 auto; border:0; outline:0; resize:none; background:transparent; color:var(--text); font-size:14.5px; line-height:1.45; font-family:inherit; padding:5px 0; max-height:110px;}
+.cfield textarea::placeholder{color:var(--faint);}
+.sendbtn{width:34px; height:34px; border-radius:50%; border:0; background:var(--text); color:var(--bg); font-size:18px; font-weight:700; display:flex; align-items:center; justify-content:center; cursor:pointer; flex:0 0 34px;}
+.sendbtn:disabled{opacity:.28; cursor:default;}
+.cmeta{display:flex; align-items:center; gap:6px; padding:8px 2px 0; flex-wrap:wrap;}
+.stats{margin-left:auto; font-size:10.5px; color:var(--faint); white-space:nowrap; letter-spacing:.1px;}
+.startbtn{width:100%; border:0; border-radius:14px; padding:13px; background:var(--text); color:var(--bg); font-size:15px; font-weight:650; cursor:pointer;}
+.startbtn:disabled{opacity:.28;}
+
+/* sessions / search */
+#searchWrap{padding:0 16px 8px;}
+#searchInput{width:100%; border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:14px; padding:10px 12px; font-size:14px; outline:0; font-family:inherit;}
+#searchInput::placeholder{color:var(--faint);}
+.sessmeta{padding:0 18px 4px; font-size:12px; color:var(--muted);}
+#sessList{padding:0 12px 28px;}
+
+/* sessions toolbar (group / sort) */
+.toolbar{display:flex; align-items:center; gap:10px; padding:0 16px 8px;}
+.tblabel{font-size:11.5px; font-weight:700; color:var(--faint); letter-spacing:.4px;}
+.gseg{display:inline-flex; gap:14px;}
+.gseg button{border:0; background:transparent; color:var(--muted); font-size:13px; font-weight:600; padding:4px 0 6px; cursor:pointer; position:relative;}
+.gseg button.on{color:var(--text); font-weight:700;}
+.gseg button.on:after{content:""; position:absolute; left:0; right:0; bottom:0; height:2px; border-radius:1px; background:var(--text);}
+.sortbtn{margin-left:auto; border:0; background:transparent; color:var(--muted); font-size:12.5px; font-weight:650; cursor:pointer; padding:5px 2px;}
+.sortbtn:hover{color:var(--text);}
+.rowmore{flex:0 0 26px; width:26px; height:30px; border:0; background:transparent; color:var(--faint); display:flex; align-items:center; justify-content:center; cursor:pointer; border-radius:8px; padding:0; margin-left:-4px;}
+.rowmore:hover{background:var(--surface2); color:var(--text);}
+.rowmore svg{width:17px; height:17px;}
+
+/* computer: terminal + screen */
+.chostline{display:flex;align-items:center;gap:6px;padding:0 18px 8px;font-size:12px;color:var(--muted);}
+.chostline .hint{margin-left:auto;font-size:11px;color:var(--faint);}
+.ctabs{display:flex;gap:4px;margin:0 16px 10px;padding:3px;background:var(--surface2);border-radius:14px;}
+.ctab{flex:1 1 0;border:0;border-radius:11px;background:transparent;color:var(--muted);font-size:13.5px;font-weight:650;padding:8px 4px;cursor:pointer;}
+.ctab.on{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12);}
+.phone[data-theme="dark"] .ctab.on{background:#3A3A40;}
+.termwrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 12px 6px;}
+.term{flex:1 1 auto;min-height:0;overflow-y:auto;background:#0c0e11;color:#e6e8eb;border-radius:16px;padding:12px 12px 10px;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.2px;line-height:1.7;}
+.tline{white-space:pre-wrap;word-break:break-word;}
+.tline.dim{color:#7c8494;}
+.tprompt{color:#7ee787;}
+.terr{color:#ff7b72;}
+.termkeys{display:flex;gap:6px;padding:8px 2px 6px;flex-wrap:wrap;}
+.tkey{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:8px;padding:5px 9px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:ui-monospace,Menlo,monospace;}
+.termfoot{display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:6px 6px 6px 12px;}
+.termfoot .tprompt{font-family:ui-monospace,Menlo,monospace;font-size:12px;}
+.termfoot input{flex:1 1 auto;border:0;background:transparent;outline:0;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--text);min-width:0;}
+.termfoot button{border:0;background:var(--text);color:var(--bg);border-radius:9px;padding:7px 11px;font-size:11.5px;font-weight:650;cursor:pointer;flex:0 0 auto;}
+.streamwrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 16px 6px;overflow-y:auto;}
+.screenidle{flex:1 1 auto;border-radius:16px;border:1px dashed var(--border);background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:22px;text-align:center;margin-bottom:10px;}
+.screenidle .si-ico{width:52px;height:52px;border-radius:16px;background:var(--surface2);display:flex;align-items:center;justify-content:center;color:var(--muted);}
+.screenidle h3{margin:4px 0 0;font-size:17px;font-weight:700;}
+.screenidle p{margin:0;font-size:12.5px;color:var(--muted);line-height:1.6;}
+.streambox{position:relative;flex:0 0 auto;aspect-ratio:16/10;border-radius:16px;overflow:hidden;background:#0c1118;color:#e7eef9;box-shadow:0 10px 30px rgba(0,0,0,.22);margin-bottom:10px;}
+.streambg{position:absolute;inset:0;background:radial-gradient(500px 260px at 18% -5%, #263b60 0%, #101a2b 55%, #0a0e15 100%);}
+.sdesk{position:absolute;inset:0;display:flex;flex-direction:column;padding:8px 9px;}
+.sbar{display:flex;justify-content:space-between;font-size:8.5px;color:#a9b8cd;letter-spacing:.2px;}
+.swin{margin:10px 4px 0 4px;background:#0f1621;border:1px solid #2a3a52;border-radius:8px;overflow:hidden;flex:1 1 auto;}
+.swinbar{display:flex;align-items:center;gap:5px;padding:4px 8px;background:#162233;font-size:8px;color:#a9b8cd;}
+.swindot{width:5px;height:5px;border-radius:50%;background:#3a4a63;display:inline-block;}
+.swinbody{padding:7px 9px;font-family:ui-monospace,Menlo,monospace;font-size:8.8px;line-height:1.75;color:#c9d6e8;}
+.swinbody .g{color:#7ee787;}
+.swinbody .d{color:#7c889c;}
+.streammeta{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted);margin:2px 2px 8px;}
+.streamctl{display:flex;align-items:center;gap:6px;}
+.padwrap{flex:1 1 auto;min-height:0;display:flex;padding:0 0 2px;}
+.touchpad{flex:1 1 auto;min-height:120px;position:relative;border:1px solid var(--border);border-radius:16px;background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;touch-action:none;user-select:none;overflow:hidden;}
+.touchpad:after{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(var(--border) 1px, transparent 1px);background-size:18px 18px;opacity:.45;}
+.touchpad.off{border-style:dashed;background:transparent;}
+.touchpad.off:after{display:none;}
+.padlabel{font-size:14px;font-weight:650;color:var(--text);position:relative;z-index:1;}
+.padhint{font-size:11px;color:var(--muted);line-height:1.65;position:relative;z-index:1;}
+.cursor{position:absolute;width:14px;height:14px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);box-shadow:0 0 0 1px rgba(0,0,0,.35);transform:translate(-50%,-50%);pointer-events:none;z-index:3;}
+@keyframes clickpulse{from{box-shadow:0 0 0 1px rgba(0,0,0,.35),0 0 0 0 rgba(255,255,255,.6)}to{box-shadow:0 0 0 1px rgba(0,0,0,.35),0 0 0 14px rgba(255,255,255,0)}}
+.cursor.click{animation:clickpulse .3s ease-out;}
+
+.pickhost{display:flex;align-items:center;gap:10px;width:100%;border:1px solid var(--border);background:var(--surface);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer;color:var(--text);text-align:left;}
+.pickhost:hover{background:var(--hover);}
+.pickhost .pickmain{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;}
+.pickname{font-size:15px;font-weight:650;}
+.pickmeta{font-size:12px;color:var(--muted);}
+.pickhost .pchev{color:var(--faint);display:flex;}
+
+.fs{position:fixed;inset:0;z-index:100;background:#05070a;display:none;color:#e7eef9;overflow:hidden;}
+.fs.open{display:block;}
+.fs-stage{position:absolute;inset:0;overflow:hidden;}
+.fs .streambg{position:absolute;inset:0;background:radial-gradient(900px 500px at 18% -5%, #263b60 0%, #101a2b 55%, #0a0e15 100%);}
+.fs .sdesk{position:absolute;inset:0;display:flex;flex-direction:column;padding:70px 22px 70px;}
+.fs .sbar{display:none;}
+.fs .swin{margin:22px 6px 0;background:#0f1621;border:1px solid #2a3a52;border-radius:14px;overflow:hidden;flex:1 1 auto;}
+.fs .swinbar{display:flex;align-items:center;gap:9px;padding:9px 16px;background:#162233;font-size:14px;color:#a9b8cd;}
+.fs .swindot{width:9px;height:9px;border-radius:50%;background:#3a4a63;display:inline-block;}
+.fs .swinbody{padding:18px 22px;font-family:ui-monospace,Menlo,monospace;font-size:17px;line-height:1.8;color:#c9d6e8;}
+.fs .swinbody .g{color:#7ee787;}
+.fs .swinbody .d{color:#7c889c;}
+.fs-top{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:14px;padding:14px 18px;background:linear-gradient(rgba(5,7,10,.72), rgba(5,7,10,0));font-size:13px;z-index:2;}
+.fs-exit{border:1px solid rgba(255,255,255,.22);background:rgba(20,24,32,.72);color:#fff;border-radius:999px;padding:7px 14px;font-size:12.5px;font-weight:650;cursor:pointer;backdrop-filter:blur(8px);}
+.fs-exit:hover{background:rgba(40,48,60,.9);}
+.fs-host{color:#cfd8e6;font-weight:600;}
+.fs-meta{margin-left:auto;color:#9fb0c6;}
+.fs-bottom{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:18px 18px 16px;background:linear-gradient(rgba(5,7,10,0), rgba(5,7,10,.75));font-size:12.5px;z-index:2;}
+.fs-hint{color:#b9c6d8;}
+.fs-key{border:1px solid rgba(255,255,255,.2);background:rgba(20,24,32,.72);color:#fff;border-radius:999px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;backdrop-filter:blur(8px);}
+
+/* diff */
+.diffsum{display:flex; justify-content:space-between; align-items:baseline; padding:4px 18px 12px; font-size:14px; font-weight:650;}
+.diffsum .dnum{font-size:13px;}
+.dfile{margin:0 14px 10px; border:1px solid var(--border); background:var(--surface); border-radius:14px; overflow:hidden;}
+.dfile summary{list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; padding:10px 12px; font-size:12.5px;}
+.dfile summary::-webkit-details-marker{display:none}
+.dfile .fchev{display:inline-flex; transition:transform .15s; color:var(--faint); flex:0 0 auto;}
+.dfile[open] .fchev{transform:rotate(90deg);}
+.dname{flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.dname .dir{color:var(--muted);}
+.dname .fn{color:var(--text); font-weight:650;}
+.dstats{font-size:11.5px; white-space:nowrap; flex:0 0 auto;}
+.dlines{border-top:1px solid var(--border); overflow-x:auto; padding:6px 0; background:var(--code-bg);}
+.dline{display:flex; font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:10.8px; line-height:1.7; white-space:pre;}
+.dln{flex:0 0 30px; text-align:right; padding-right:8px; color:var(--faint); user-select:none;}
+.dtx{flex:0 0 auto;}
+.dline.add{background:rgba(0,162,64,.13);}
+.dline.del{background:rgba(224,46,42,.13);}
+.dline.hunk{color:var(--muted);}
+.dline.hunk .dtx{padding-left:6px;}
+
+/* new thread */
+.flabel{font-size:12px; font-weight:700; color:var(--muted); letter-spacing:.4px; margin:14px 2px 8px;}
+.scroll .flabel:first-child{margin-top:4px;}
+.plist{display:flex; flex-direction:column; gap:2px; margin-bottom:2px;}
+.prow{display:flex; align-items:center; gap:10px; border:0; background:transparent; color:var(--text); text-align:left; padding:10px 10px; border-radius:12px; cursor:pointer; font-size:14px;}
+.prow:hover{background:var(--hover);}
+.prow.on{background:var(--surface); box-shadow:inset 0 0 0 1px var(--border);}
+.picon{color:var(--muted); display:flex;}
+.pname{font-weight:650; flex:0 0 auto;}
+.ppath{font-size:11.5px; color:var(--faint); flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.pcheck{color:var(--green); display:flex;}
+.newtext{width:100%; border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:16px; padding:12px 14px; font-size:14.5px; line-height:1.55; font-family:inherit; resize:none; outline:0; margin-bottom:10px;}
+.newtext::placeholder{color:var(--faint);}
+
+/* unit classes used in me/computer */
+.card{background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:13px 14px; margin-bottom:10px;}
+.c-head{display:flex; align-items:center; gap:7px; font-size:15px; font-weight:700;}
+.c-sub{font-size:12.5px; color:var(--muted); line-height:1.5; margin-top:4px;}
+.c-row{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 2px; font-size:14px;}
+.c-row .ck{font-size:12.5px; color:var(--muted);}
+.pill{font-size:11px; font-weight:700; border-radius:999px; padding:3px 8px; background:var(--green-bg); color:var(--green);}
+.pill.amber{background:var(--amber-bg); color:var(--amber);}
+.pill.blue{background:var(--blue-bg); color:var(--blue);}
+.pill.gray{background:var(--surface2); color:var(--muted);}
+.hr{height:1px; background:var(--border); margin:10px 0;}
+.setrow{display:flex; align-items:center; justify-content:space-between; padding:12px 2px; font-size:14px; border-bottom:1px solid var(--border);}
+.setrow:last-child{border-bottom:0;}
+.bodypad{padding:0 16px 26px;}
+.hostrow{display:flex; align-items:center; gap:10px; padding:10px 2px;}
+.hostrow .hn{font-size:14.5px; font-weight:600;}
+.hostrow .hm{font-size:12px; color:var(--muted);}
+
+/* sheet */
+.backdrop{position:absolute; inset:0; background:rgba(0,0,0,.36); opacity:0; pointer-events:none; transition:opacity .2s; z-index:30;}
+.backdrop.on{opacity:1; pointer-events:auto;}
+.sheet{position:absolute; left:0; right:0; bottom:0; z-index:31; background:var(--surface); border-radius:22px 22px 0 0; padding:8px 12px 26px; box-shadow:0 -12px 40px rgba(0,0,0,.2); transform:translateY(105%); transition:transform .28s cubic-bezier(.2,.8,.2,1); max-height:82%; overflow-y:auto;}
+.sheet.open{transform:translateY(0);}
+.grabber{width:36px; height:4px; border-radius:2px; background:var(--border); margin:2px auto 12px;}
+.sheet-title{font-size:17px; font-weight:700; padding:0 8px 2px;}
+.sheet-sub{font-size:12px; color:var(--muted); padding:0 8px 10px;}
+.srow{display:flex; align-items:center; gap:11px; width:100%; border:0; background:transparent; color:var(--text); text-align:left; padding:10px 8px; border-radius:13px; cursor:pointer;}
+.srow:hover{background:var(--hover);}
+.srow.on{background:var(--surface2);}
+.hostico{width:30px; height:30px; border-radius:9px; background:var(--surface2); display:flex; align-items:center; justify-content:center; color:var(--muted); flex:0 0 30px;}
+.srow.on .hostico{background:var(--surface);}
+.smain{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:1px;}
+.sname{font-size:14.5px; font-weight:650;}
+.smeta{font-size:12px; color:var(--muted);}
+.srow .scheck{color:var(--text); display:flex;}
+.sheet-divider{height:1px; background:var(--border); margin:8px 8px;}
+.sheet-cancel{width:100%; border:0; background:var(--surface2); color:var(--text); border-radius:12px; padding:11px; font-size:14px; font-weight:650; cursor:pointer; margin-top:8px;}
+
+/* toast */
+.toast{position:absolute; left:50%; bottom:96px; transform:translate(-50%, 10px); background:#1c1c1e; color:#fff; font-size:12.5px; font-weight:600; padding:9px 15px; border-radius:999px; opacity:0; transition:opacity .18s, transform .18s; pointer-events:none; z-index:60; max-width:82%; text-align:center; line-height:1.4;}
+.toast.on{opacity:1; transform:translate(-50%, 0);}
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <!-- ============================ review panel ============================ -->
+  <aside class="panel">
+    <div class="kicker">Agent Pocket · 设计评审稿 v2.9</div>
+    <h1>官方 Codex 的设计语言<br><em>× 我们的 Inbox</em></h1>
+    <p class="lead">数据全是假的，交互是真的。手机里可以直接点：首页 → 会话 → 对话 → 审批 / 提问 / 排队引导 / diff → 新会话。</p>
+
+    <div class="p-sec">
+      <div class="p-label">外观</div>
+      <div class="p-seg" id="themeSeg">
+        <button data-t="light" class="on" onclick="setTheme('light')"><span class="p-sw l"></span>浅色</button>
+        <button data-t="dark" onclick="setTheme('dark')"><span class="p-sw d"></span>深色</button>
+      </div>
+    </div>
+
+    <div class="p-sec">
+      <div class="p-label">快速跳转</div>
+      <div class="jumps">
+        <button onclick="demo('home')">① 首页 Inbox</button>
+        <button onclick="demo('sessions')">② 会话 · 时间分组</button>
+        <button onclick="demo('sessions-project')">②b 会话 · 项目分组</button>
+        <button onclick="demo('sessions-workspace')">②c 会话 · 工作区分组</button>
+        <button onclick="demo('claude')">②d 首页 · Claude Code</button>
+        <button onclick="demo('agents')">②e 切换 Agent</button>
+        <button onclick="demo('question')">③ 等你回答</button>
+        <button onclick="demo('approval')">④ 等你批准</button>
+        <button onclick="demo('running')">⑤ 正在跑 · 排队/引导</button>
+        <button onclick="demo('done')">⑥ 已完成 · 改动</button>
+        <button onclick="demo('diff')">⑦ Diff 全屏</button>
+        <button onclick="demo('new')">⑧ 新会话</button>
+        <button onclick="demo('host')">⑨ 主机切换 · 抽屉</button>
+        <button onclick="demo('drawer')">⑨b 抽屉菜单</button>
+        <button onclick="demo('computer')">⑩ 终端</button>
+        <button onclick="demo('screen')">⑩b 屏幕串流</button>
+        <button onclick="demo('me')">⑪ 我的 / 设置</button>
+        <button onclick="location.reload()">↺ 重置演示</button>
+      </div>
+    </div>
+
+    <div class="p-sec">
+      <div class="p-label">这版改了什么</div>
+      <ul class="bullets">
+        <li><b>顶栏主标题 = Agent 切换</b>：中间改成当前 Agent 名（Codex ⌄），点开是 Agent 列表；不再单独放一条 Agent 分段，也不放无意义的「Agent Pocket」标题。</li>
+        <li><b>Agent 是最顶层</b>：切了之后整屏（Inbox、会话、新建）都属于这个 Agent；分组里没有 Agent。</li>
+        <li><b>左侧 ≡ 是抽屉</b>：主机切换 + 设置 / 外观 / 帮助 / 关于——和标题的 Agent 切换是两回事，不再重复。</li>
+        <li><b>电脑页只做两件事</b>：<b>终端</b>（连宿主机 shell，输入 ls / git status / pwd 回车可跑）和 <b>屏幕</b>（Moonlight 串流：开始 → 连接中 → 画面 / 触控板·直接触控 / 断开）。连哪台主机由左侧抽屉决定，本页只读显示「devbox · 在线」。触控板模式下，画面下方整块区域就是<b>触控板</b>：单指拖动移光标、轻点 = 左键（画面只读）；直接触控模式下在上方画面上点按。连接详情、断开/重连、看门狗、Moonlight 状态都搬去了「我的」。未选主机时，电脑页直接列主机列表（在线点 + 状态）点一下就选，不再有「打开抽屉」的按钮。屏幕控件里的「全屏」→ 横屏全屏模式（只留画面 + 顶部「退出全屏 / 主机 / 1080p 信息」+ 底部「直接触控」提示；Esc 也能退）。</li>
+        <li><b>主机切换在抽屉里</b>：点 ≡ 打开抽屉 → 顶部「主机」：全部主机 / ● devbox / ● MacBook Pro / ○ iMac，在线点 + 当前项打勾。首页 / 会话不再有主机 chips（低频操作，不占主界面）。</li>
+        <li><b>Inbox 三区</b>：要你处理（琥珀色卡，选项/审批直接可点）/ 正在跑 / 最近完成。</li>
+        <li><b>会话分组</b>：可以按 <b>时间 / 项目 / 工作区</b> 分组，右侧切「最新 ↓ / 最早 ↑」；置顶区固定在最上面，不进分组。<span style="color:#8b8b92">（工作区 = 哪台电脑；项目 = cwd 目录名）</span></li>
+        <li><b>置顶</b>：行尾「⋯」→ 置顶 / 取消置顶（还演示了重命名、标记未读、归档）。</li>
+        <li><b>会话页去掉状态筛选</b>：不再有「全部 / 等你 / 运行中 / 已完成」那一排——要你处理的事在首页 Inbox；会话页只留搜索、分组（时间/项目/工作区）、排序、置顶。</li>
+        <li><b>三档审批</b>：允许一次 / 本会话允许 / 始终允许 + 拒绝。</li>
+        <li><b>运行中</b>：排队 · 引导 切换、已排队提示、停止。</li>
+        <li><b>改动</b>：对话里「改了 4 个文件 +128 −34」卡 → 全屏 diff（可展开文件）。</li>
+        <li><b>新会话</b>：选主机 → 选项目 → 一句话开始（用当前顶层 Agent，不再单独选 Agent）。</li>
+        <li><b>计划模式</b>：输入框旁的「计划」chip，会出现提示条。</li>
+      </ul>
+    </div>
+
+    <div class="p-sec">
+      <div class="p-label">试这几个交互</div>
+      <div class="hintbox">
+        ① 首页点「等你回答」卡片里的选项 → 会跳进对话并把选项填进输入框 → 按发送看状态变化。<br>
+        ② 首页「等你批准」直接点「允许一次」→ 卡片会变成运行中 → 然后完成。<br>
+        ③ 对话里点「用时 …」展开过程；点「改了 4 个文件」进 diff。<br>
+        ④ 在「正在跑」的对话里切 <code>排队 / 引导</code>，输入一句再发。<br>
+        ⑤ 点输入框上方的「计划」chip 看计划模式提示。<br>
+        ⑥ 会话页：切「时间 / 项目 / 工作区」分组，点右侧「最新 ↓」换排序，点行尾「⋯」→ 置顶 / 取消置顶。<br>
+        ⑦ 点顶栏中间的主标题（Codex ⌄）→ Agent 列表，切到 Claude Code / Gemini CLI，首页、会话、新建都只属于它。<br>
+        ⑧ 点左上「≡」→ 抽屉顶部的「主机」：切到 MacBook Pro，首页/会话就只剩它的任务（全部主机 / devbox / MacBook Pro / iMac）。<br>
+        ⑨ 底部「电脑」：终端 tab 里输入 <code>ls</code> 或 <code>git status</code> 回车；切「屏幕」tab 点「开始串流」→ 连接中 → 画面；在下方触控板上拖动，画面上的光标会跟着动，轻点 = 左键；点「全屏」进横屏全屏；连接详情在「我的」。
+      </div>
+      <button class="resetbtn" onclick="location.reload()">↺ 重置所有演示状态</button>
+    </div>
+  </aside>
+
+  <!-- ============================ phone ============================ -->
+  <main class="device-wrap">
+    <div class="phone" id="phone" data-theme="light">
+      <div class="statusbar">
+        <span class="stime">10:26</span>
+        <span class="sicons">
+          <svg width="17" height="11" viewBox="0 0 17 11"><rect x="0" y="7" width="3" height="4" rx="1" fill="currentColor"/><rect x="4.5" y="5" width="3" height="6" rx="1" fill="currentColor"/><rect x="9" y="2.5" width="3" height="8.5" rx="1" fill="currentColor"/><rect x="13.5" y="0" width="3" height="11" rx="1" fill="currentColor"/></svg>
+          <svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4.5C3.3 2.9 5.6 2 8 2s4.7.9 6.5 2.5"/><path d="M4 7c1.2-1 2.5-1.5 4-1.5S10.8 6 12 7"/><circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>
+          <svg width="26" height="13" viewBox="0 0 26 13"><rect x="0.5" y="0.5" width="22" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".45"/><rect x="2.5" y="2.5" width="15" height="8" rx="2" fill="currentColor"/><path d="M24 4.2v4.6c1.1-.4 1.7-1.2 1.7-2.3s-.6-1.9-1.7-2.3z" fill="currentColor" opacity=".5"/></svg>
+        </span>
+      </div>
+
+      <div class="screens">
+
+        <!-- ---------------- HOME ---------------- -->
+        <section class="screen" data-screen="home">
+          <header class="topbar">
+            <button class="iconbtn" onclick="openDrawer()" aria-label="菜单">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <button class="topbar-title" id="homeAgentBtn" onclick="openAgentSheet()">Codex</button>
+            <button class="iconbtn" onclick="gotoSearch()" aria-label="搜索">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            </button>
+          </header>
+          <div class="scroll" id="homeScroll">
+            <div class="bodypad" style="padding-top:0" id="homeBody"></div>
+            <div style="height:90px"></div>
+          </div>
+          <button onclick="openNew()" style="position:absolute; right:18px; bottom:18px; width:48px; height:48px; border-radius:50%; border:0; background:var(--text); color:var(--bg); box-shadow:0 6px 18px rgba(0,0,0,.25); font-size:26px; font-weight:400; line-height:1; cursor:pointer; z-index:5;" aria-label="新会话">＋</button>
+        </section>
+
+        <!-- ---------------- SESSIONS ---------------- -->
+        <section class="screen" data-screen="sessions">
+          <header class="topbar">
+            <button class="iconbtn" onclick="openDrawer()" aria-label="菜单">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <button class="topbar-title" id="sessAgentBtn" onclick="openAgentSheet()">Codex</button>
+            <button class="iconbtn" onclick="toggleSearch()" aria-label="搜索">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            </button>
+          </header>
+          <div id="searchWrap" style="display:none">
+            <input id="searchInput" placeholder="搜索会话、项目或主机" oninput="onSearch(this.value)"/>
+          </div>
+          <div class="toolbar" id="sessToolbar"></div>
+          <div class="sessmeta" id="sessMeta"></div>
+          <div class="scroll"><div id="sessList"></div><div style="height:24px"></div></div>
+        </section>
+
+        <!-- ---------------- CHAT ---------------- -->
+        <section class="screen" data-screen="chat">
+          <div id="chatHead"></div>
+          <div class="scroll" id="chatScroll"><div id="chatBody"></div></div>
+          <div id="composer"></div>
+        </section>
+
+        <!-- ---------------- DIFF ---------------- -->
+        <section class="screen" data-screen="diff">
+          <div id="diffRoot" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;"></div>
+        </section>
+
+        <!-- ---------------- NEW THREAD ---------------- -->
+        <section class="screen" data-screen="new">
+          <div id="newRoot" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;"></div>
+        </section>
+
+        <!-- ---------------- COMPUTER ---------------- -->
+        <section class="screen" data-screen="computer">
+          <header class="topbar">
+            <button class="iconbtn" onclick="openDrawer()" aria-label="菜单">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <div class="topbar-title" style="cursor:default">电脑</div>
+            <span class="w40"></span>
+          </header>
+          <div id="compRoot" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;"></div>
+        </section>
+
+        <!-- ---------------- ME ---------------- -->
+        <section class="screen" data-screen="me">
+          <div id="meRoot" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;"></div>
+        </section>
+
+      </div><!-- /screens -->
+
+      <!-- tab bar -->
+      <nav class="tabbar" id="tabbar">
+        <button class="tabbtn" data-tab="home" onclick="go('home')">
+          <span class="tico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></span>
+          <span class="tlabel">首页</span>
+          <span class="badge" id="tabBadge">2</span>
+        </button>
+        <button class="tabbtn" data-tab="sessions" onclick="go('sessions')">
+          <span class="tico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 3z"/></svg></span>
+          <span class="tlabel">会话</span>
+        </button>
+        <button class="tabbtn" data-tab="computer" onclick="go('computer')">
+          <span class="tico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+          <span class="tlabel">电脑</span>
+        </button>
+        <button class="tabbtn" data-tab="me" onclick="go('me')">
+          <span class="tico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c1.2-3.5 4-5 7-5s5.8 1.5 7 5"/></svg></span>
+          <span class="tlabel">我的</span>
+        </button>
+      </nav>
+
+      <div class="backdrop" id="backdrop" onclick="closeSheets()"></div>
+      <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeDrawer()"></div>
+      <aside class="drawer" id="drawer"></aside>
+      <div class="sheet" id="hostSheet"></div>
+      <div class="sheet" id="agentSheet"></div>
+      <div class="sheet" id="threadSheet"></div>
+      <div class="toast" id="toast"></div>
+      <div class="homebar"></div>
+    </div>
+    <div class="underphone">Agent Pocket · 交互设计稿 · 数据为演示假数据</div>
+  </main>
+</div>
+
+<div class="fs" id="fs"></div>
+
+<script>
+/* ============================================================
+   Agent Pocket · UX/UI prototype (vanilla JS, mock data)
+   ============================================================ */
+
+const I = {
+  back: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  dots: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg>',
+  close: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  tri: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  chevR: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.3 4.3L19 7"/></svg>',
+  checkSm: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.3 4.3L19 7"/></svg>',
+  circleCheck: '<svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="9.5" fill="var(--green-bg)"/><path d="M7.6 12.4l2.9 2.9 5.8-6.3" fill="none" stroke="var(--green)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  question: '<svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="9.5" fill="var(--amber-bg)"/><path d="M9.3 9.2c.2-1.5 1.3-2.5 2.9-2.5 1.5 0 2.6.9 2.6 2.3 0 1.1-.5 1.6-1.4 2.2-.8.5-1.1.9-1.1 1.8" fill="none" stroke="var(--amber)" stroke-width="1.9" stroke-linecap="round"/><circle cx="12.4" cy="16.8" r="1.2" fill="var(--amber)"/></svg>',
+  fail: '<svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="9.5" fill="var(--red-bg)"/><path d="M12 7v6" stroke="var(--red)" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1.2" fill="var(--red)"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="9.5" fill="var(--surface2)"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5" fill="var(--muted)"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.3h7a2 2 0 0 1 2 2v7.7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+  laptop: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="10.5" rx="1.6"/><path d="M2.5 18.5h19"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  monitor: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  diff: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M17 4v16M4 8h6M14 16h6"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-.9 5.2 3.4 3.3H6.5l3.4-3.3z"/><path d="M12 12.5V21"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18 10l-4-4L4 16z"/><path d="M13.5 5.5l4 4"/></svg>',
+  unread: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.5"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.6"/><path d="M5 9v10h14V9"/><path d="M10 13h4"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.8 2.3c-.8.5-1.3 1-1.3 1.9"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></svg>',
+  info: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r=".9" fill="currentColor" stroke="none"/></svg>',
+  chevD: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>',
+};
+
+let state = {
+  theme: 'light',
+  screen: 'home',
+  chatBack: 'home',
+  host: 'all',
+  threadId: 't1',
+  diffThread: 't6',
+  draft: '',
+  plan: false,
+  mode: 'queue',
+  search: '',
+  searchOpen: false,
+  newHost: 'devbox',
+  newProject: 'mcp-sdk',
+  newText: '',
+  agent: 'codex',
+  group: 'time',
+  sort: 'new',
+  menuThread: null,
+  compTab: 'term',
+  stream: 'idle',
+  termText: '',
+  touchMode: 'trackpad',
+  cursor: { x: 50, y: 50 },
+  fs: false,
+};
+
+const HOSTS = [
+  { id: 'devbox', name: 'devbox', online: true, meta: 'Linux · 3 个会话' },
+  { id: 'mac', name: 'MacBook Pro', online: true, meta: 'macOS · 2 个会话' },
+  { id: 'imac', name: 'iMac', online: false, meta: '离线 · 上次 2 小时前' },
+];
+
+const AGENTS = [
+  { id: 'codex', name: 'Codex' },
+  { id: 'claude', name: 'Claude Code' },
+  { id: 'gemini', name: 'Gemini CLI' },
+];
+function agentName(id){ const a = AGENTS.find(x => x.id === (id || 'codex')); return a ? a.name : 'Codex'; }
+
+const PROJECTS = [
+  { id: 'mcp-sdk', name: 'mcp-sdk', path: '~/code/mcp-sdk' },
+  { id: 'onepage', name: 'onepage', path: '~/code/onepage' },
+  { id: 'agent-pocket', name: 'agent-pocket', path: '~/code/agent-pocket' },
+  { id: 'markdown-session', name: 'markdown-session', path: '~/code/markdown' },
+];
+
+const DIFF = [
+  { dir: 'app/src/main/…/agentpocket/', name: 'AppServerApi.kt', add: 42, del: 8, lines: [
+    { t: 'hunk', s: '@@ -617,8 +617,13 @@ suspend fun state(server: Server)' },
+    { t: 'ctx', n: '617', s: '    suspend fun state(server: Server): StateData = withContext(Dispatchers.IO) {' },
+    { t: 'del', n: '618', s: '        val list = ArrayList<SessionItem>()' },
+    { t: 'add', n: '618', s: '        val list = ArrayList<SessionItem>()' },
+    { t: 'add', n: '619', s: '        // thread/list 偶尔会把同一个 thread 返回两次' },
+    { t: 'add', n: '620', s: '        val seenIds = HashSet<String>()' },
+    { t: 'ctx', n: '621', s: '        for (i in 0 until arr.length()) {' },
+    { t: 'ctx', n: '622', s: '            val t = arr.optJSONObject(i) ?: continue' },
+    { t: 'ctx', n: '623', s: '            val id = t.str("id")' },
+    { t: 'del', n: '624', s: '            if (id.isBlank()) continue' },
+    { t: 'add', n: '624', s: '            if (id.isBlank() || !seenIds.add(id)) continue' },
+    { t: 'ctx', n: '625', s: '            var lastTurn: JSONObject? = null' },
+  ]},
+  { dir: 'app/src/main/…/agentpocket/', name: 'HomeScreen.kt', add: 64, del: 16, lines: [
+    { t: 'hunk', s: '@@ -88,9 +88,12 @@ LazyColumn {' },
+    { t: 'ctx', n: '88', s: '    items(waiting, key = { it.id }) { s ->' },
+    { t: 'ctx', n: '89', s: '        WaitingCard(s, onOpen = { open(s.id) })' },
+    { t: 'ctx', n: '90', s: '    }' },
+    { t: 'add', n: '91', s: '    item(key = "sec-running") { SectionHeader("正在跑") }' },
+    { t: 'add', n: '92', s: '    items(running, key = { "r:" + it.id }) { s ->' },
+    { t: 'add', n: '93', s: '        RunningRow(s, onOpen = { open(s.id) })' },
+    { t: 'add', n: '94', s: '    }' },
+  ]},
+  { dir: 'app/src/main/…/agentpocket/', name: 'ChatScreen.kt', add: 18, del: 8, lines: [
+    { t: 'hunk', s: '@@ -236,6 +236,10 @@ ApprovalRequestCard(' },
+    { t: 'ctx', n: '236', s: 'val options = listOf("once", "session", "always")' },
+    { t: 'add', n: '237', s: 'ApprovalActionRow(options) { choice -> reply(choice) }' },
+    { t: 'del', n: '238', s: 'AllowDenyButtons { reply(it) }' },
+  ]},
+  { dir: 'app/', name: 'build.gradle.kts', add: 4, del: 2, lines: [
+    { t: 'hunk', s: '@@ -14,4 +14,4 @@' },
+    { t: 'del', n: '15', s: '    versionName = "2.7"' },
+    { t: 'add', n: '15', s: '    versionName = "2.9"' },
+  ]},
+];
+
+let threads = [
+  { id: 't1', title: '整理豆包 Base SDK GridView 技术文档', host: 'devbox', project: 'mcp-sdk', state: 'waiting', kind: 'question', mins: 2, age: '2 分钟前', pinned: true,
+    q: '文档里两套坐标命名不一致，以哪套为准？', options: ['以 v2 文档的 gridRect 为准', '保留两套命名并标注'], answered: null, replyText: null },
+  { id: 't2', title: '将 OnePage 结论评论到 MR', host: 'devbox', project: 'onepage', state: 'waiting', kind: 'approval', mins: 5, age: '5 分钟前', pinned: true,
+    decision: null, replyText: null },
+  { id: 't3', title: '总结富文本与 Markdown 转换工作', host: 'mac', project: 'markdown-session', state: 'running', kind: 'running', mins: 6, age: '6 分钟前', pinned: false,
+    started: '2 分 30 秒', extra: [], queued: [], stopped: false },
+  { id: 't4', title: '导出 GridView MR 拆分 session', host: 'devbox', project: 'mcp-sdk', state: 'running', kind: 'running', mins: 8, age: '8 分钟前', pinned: false,
+    started: '38 秒', extra: [], queued: [] },
+  { id: 't5', title: '回复用户问候', host: 'devbox', project: 'new-chat', state: 'done', kind: 'done', mins: 60, age: '1 小时前', pinned: false,
+    topUser: '你好', workSec: '用时 6 秒', workSteps: ['生成回复 · 6s'], agentHTML: '你好！有什么可以帮你的？' },
+  { id: 't6', title: '修复启动闪退（thread/list 重复 id）', host: 'devbox', project: 'agent-pocket', state: 'done', kind: 'done', mins: 180, age: '3 小时前', pinned: false,
+    topUser: 'App 一启动就闪退，帮我看看。', workSec: '用时 2 分 30 秒',
+    workSteps: ['读取 logcat 崩溃栈 · 10s', '定位 thread/list 重复 id · 40s', '修改 AppServerApi.kt · 1m', '构建并安装 · 40s'],
+    agentHTML: '找到原因了：<code>thread/list</code> 把同一个 thread 返回了两次，Compose 的 <code>LazyColumn</code> 遇到重复 key 直接崩。<br>已按 id 去重并发布 2.8。',
+    diffAdd: 128, diffDel: 34, diffFiles: 4 },
+  { id: 't7', title: '查看 base-sdk MR 新增评论', host: 'mac', project: 'database-2', state: 'done', kind: 'done', mins: 300, age: '5 小时前', pinned: false,
+    topUser: '看看 base-sdk 那个 MR 的新增评论。', workSec: '用时 1 分 12 秒', workSteps: ['拉取 MR 评论 · 30s', '归纳为 3 条 · 42s'],
+    agentHTML: '新增 3 条评论：<br>· <b>命名</b>：建议用 <code>gridRect</code><br>· <b>边界</b>：空列表要兜底<br>· <b>测试</b>：补一个空态用例' },
+  { id: 't8', title: '切换 devbox 与 link bot 到 agent plan', host: 'mac', project: 'devbox-plan', state: 'failed', kind: 'done', mins: 360, age: '6 小时前', pinned: false,
+    topUser: '把 devbox 和 link bot 都切到 agent plan。', workSec: '用时 48 秒', workSteps: ['查询当前 plan · 12s', '执行切换脚本 · 36s'],
+    agentHTML: '切换到一半失败了：', errorHTML: '命令失败 · 退出码 1<br><code>pnpm test</code> 有 3 个失败用例' },
+  { id: 't9', title: '整理飞书文档里的接口清单', host: 'devbox', project: 'mcp-sdk', state: 'done', kind: 'done', mins: 1600, age: '昨天', pinned: false,
+    topUser: '把飞书文档里的接口整理成清单。', workSec: '用时 1 分 05 秒', workSteps: ['读取文档 · 30s', '归纳接口 · 35s'],
+    agentHTML: '整理好了，共 <b>12 个接口</b>，按读取 / 写入 / 搜索分了三组。' },
+  { id: 't10', title: '给 Codex 写一个周报生成脚本', host: 'mac', project: 'agent-pocket', state: 'done', kind: 'done', mins: 1850, age: '昨天', pinned: false,
+    topUser: '写个脚本，每周五生成本周周报。', workSec: '用时 2 分 10 秒', workSteps: ['读取会话列表 · 40s', '生成脚本 · 1m 30s'],
+    agentHTML: '写好了 <code>weekly_report.py</code>，默认拉最近 7 天的会话。' },
+  { id: 't11', title: '排查 Sunshine 串流黑屏', host: 'mac', project: 'devbox-plan', state: 'failed', kind: 'done', mins: 4300, age: '3 天前', pinned: false,
+    topUser: 'Moonlight 连上之后一直黑屏。', workSec: '用时 1 分 20 秒', workSteps: ['检查 Sunshine 日志 · 50s', '重启串流服务 · 30s'],
+    agentHTML: '检查过了，服务起来了，但编码器没启动：', errorHTML: '命令失败 · 退出码 1<br><code>systemctl --user status sunshine</code> 未运行' },
+  { id: 't12', title: '给 iOS 版加个桌面小组件', host: 'imac', project: 'onepage', state: 'done', kind: 'done', mins: 12000, age: '8 天前', pinned: false,
+    topUser: 'iOS 也想要桌面小组件。', workSec: '用时 4 分 02 秒', workSteps: ['新建 WidgetKit target · 1m', '写 TimelineProvider · 2m', '联调 · 1m'],
+    agentHTML: '小组件加好了，包含一个 <b>3 个尺寸</b>的布局，数据来自同一份 store。' },
+  { id: 't13', title: '回顾围棋 AI 的复盘笔记', host: 'devbox', project: 'mcp-sdk', state: 'done', kind: 'done', mins: 13200, age: '9 天前', pinned: false,
+    topUser: '看看我上周的围棋复盘笔记，总结一下。', workSec: '用时 40 秒', workSteps: ['读取 3 篇笔记 · 40s'],
+    agentHTML: '三盘复盘都指向同一个问题：<b>中盘转换时，厚势的价值被低估了</b>。' },
+  { id: 't14', title: '给 README 补一段安装说明', host: 'devbox', project: 'agent-pocket', state: 'done', kind: 'done', mins: 12, age: '12 分钟前', pinned: false, agent: 'claude',
+    topUser: '给 README 补一段安装说明。', workSec: '用时 50 秒', workSteps: ['读取 README · 20s', '补安装步骤 · 30s'],
+    agentHTML: '加好了：<b>安装（Android）</b> 一段，附了 adb 和二维码两种方式。' },
+  { id: 't15', title: '总结本周会议纪要', host: 'mac', project: 'onepage', state: 'done', kind: 'done', mins: 45, age: '45 分钟前', pinned: false, agent: 'gemini',
+    topUser: '把本周的会议纪要总结一下。', workSec: '用时 1 分 02 秒', workSteps: ['读取 5 份纪要 · 40s', '归纳 · 22s'],
+    agentHTML: '本周三个主题：<b>上线节奏</b>、<b>回归测试</b>、<b>客户反馈</b>。' },
+  { id: 't16', title: '给 CI 加一个 lint job', host: 'mac', project: 'agent-pocket', state: 'done', kind: 'done', mins: 130, age: '2 小时前', pinned: false, agent: 'claude',
+    topUser: '给 CI 加一个 lint job。', workSec: '用时 1 分 20 秒', workSteps: ['读取 workflow 文件 · 30s', '新增 lint job · 50s'],
+    agentHTML: '加好了：<code>.github/workflows/lint.yml</code>，跑 <code>gradle ktlintCheck</code>。' },
+  { id: 't17', title: '解释 libs/zx.jar 的用途', host: 'devbox', project: 'mcp-sdk', state: 'done', kind: 'done', mins: 700, age: '11 小时前', pinned: false, agent: 'claude',
+    topUser: 'libs/zx.jar 是干什么的？', workSec: '用时 25 秒', workSteps: ['解包 zx.jar · 25s'],
+    agentHTML: '是扫码用的 zxing 核心包，只有 <code>decode</code> 一个入口被用到。' },
+  { id: 't18', title: '把接口文档翻成英文版', host: 'devbox', project: 'onepage', state: 'done', kind: 'done', mins: 900, age: '15 小时前', pinned: false, agent: 'gemini',
+    topUser: '把接口文档翻成英文版。', workSec: '用时 2 分 10 秒', workSteps: ['读取 12 个接口 · 40s', '翻译 · 1m 30s'],
+    agentHTML: '翻好了，17 个接口的英文名和错误码都对齐了。' },
+];
+
+/* ---------------- helpers ---------------- */
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function getThread(id){ return threads.find(t => t.id === id); }
+function stateLabel(s){ return s === 'waiting' ? '等你' : s === 'running' ? '运行中' : s === 'done' ? '已完成' : s === 'failed' ? '失败' : s === 'stopped' ? '已停止' : s; }
+
+let toastTimer = null;
+function toast(msg){
+  const el = $('toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2100);
+}
+
+/* ---------------- theme / sheets ---------------- */
+function setTheme(t){
+  state.theme = t;
+  $('phone').dataset.theme = t;
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  renderMe();
+}
+function openSheet(id){
+  $('backdrop').classList.add('on');
+  $(id).classList.add('open');
+}
+function closeSheets(){
+  $('backdrop').classList.remove('on');
+  document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open'));
+}
+function chooseHost(id){
+  state.host = id;
+  state.stream = 'idle';
+  state.fs = false;
+  state.termText = '';
+  closeSheets();
+  closeDrawer();
+  const h = HOSTS.find(x => x.id === id);
+  toast(id === 'all' ? '显示全部主机' : '已切到 ' + h.name);
+  renderAll();
+}
+
+/* ---------------- navigation ---------------- */
+function isMain(s){ return ['home','sessions','computer','me'].includes(s); }
+
+function go(screen){
+  if (state.fs) state.fs = false;
+  state.screen = screen;
+  renderAll();
+  const sc = document.querySelector('.screen.is-active .scroll');
+  if (sc) sc.scrollTop = 0;
+}
+function openThread(id){
+  const t = getThread(id); if (!t) return;
+  if (state.screen !== 'chat' && state.screen !== 'diff') state.chatBack = state.screen;
+  state.threadId = id;
+  state.screen = 'chat';
+  state.draft = '';
+  state.plan = false;
+  state.mode = 'queue';
+  renderAll();
+  scrollChatBottom();
+  setTimeout(() => { const ta = $('composerText'); if (ta) autosize(ta); }, 0);
+}
+function openNew(){
+  closeSheets(); closeDrawer();
+  state.screen = 'new';
+  state.newText = '';
+  if (state.host !== 'all') state.newHost = state.host;
+  renderAll();
+}
+function gotoSearch(){
+  state.screen = 'sessions';
+  state.searchOpen = true;
+  state.search = '';
+  renderAll();
+  setTimeout(() => { const el = $('searchInput'); if (el) el.focus(); }, 60);
+}
+function demo(name){
+  closeSheets(); closeDrawer();
+  state.agent = 'codex';
+  state.host = 'all'; state.search = ''; state.searchOpen = false;
+  if (name === 'home'){ state.screen = 'home'; renderAll(); return; }
+  if (name === 'sessions'){ state.group = 'time'; state.sort = 'new'; state.screen = 'sessions'; renderAll(); return; }
+  if (name === 'sessions-project'){ state.group = 'project'; state.sort = 'new'; state.screen = 'sessions'; renderAll(); return; }
+  if (name === 'sessions-workspace'){ state.group = 'workspace'; state.sort = 'new'; state.screen = 'sessions'; renderAll(); return; }
+  if (name === 'claude'){ state.agent = 'claude'; state.screen = 'home'; renderAll(); return; }
+  if (name === 'agents'){ state.screen = 'home'; renderAll(); openAgentSheet(); return; }
+  if (name === 'drawer'){ state.screen = 'home'; renderAll(); openDrawer(); return; }
+  if (name === 'host'){ state.screen = 'home'; renderAll(); openDrawer(); return; }
+  if (name === 'computer'){ state.host = 'devbox'; state.compTab = 'term'; state.stream = 'idle'; state.screen = 'computer'; renderAll(); return; }
+  if (name === 'computer-none'){ state.host = 'all'; state.screen = 'computer'; renderAll(); return; }
+  if (name === 'screen'){ state.host = 'devbox'; state.compTab = 'screen'; state.stream = 'live'; state.screen = 'computer'; renderAll(); return; }
+  if (name === 'me'){ state.screen = 'me'; renderAll(); return; }
+  if (name === 'new'){ state.screen = 'new'; state.newText = ''; renderAll(); return; }
+  if (name === 'question'){ state.chatBack = 'home'; state.threadId = 't1'; state.screen = 'chat'; state.draft = ''; state.plan = false; state.mode = 'queue'; renderAll(); scrollChatBottom(); return; }
+  if (name === 'approval'){ state.chatBack = 'home'; state.threadId = 't2'; state.screen = 'chat'; state.draft = ''; state.plan = false; state.mode = 'queue'; renderAll(); scrollChatBottom(); return; }
+  if (name === 'running'){ state.chatBack = 'home'; state.threadId = 't3'; state.screen = 'chat'; state.draft = ''; state.plan = false; state.mode = 'queue'; renderAll(); scrollChatBottom(); return; }
+  if (name === 'done'){ state.chatBack = 'home'; state.threadId = 't6'; state.screen = 'chat'; state.draft = ''; state.plan = false; state.mode = 'queue'; renderAll(); scrollChatBottom(); return; }
+  if (name === 'diff'){ state.threadId = 't6'; state.diffThread = 't6'; state.screen = 'diff'; renderAll(); return; }
+}
+
+function openDiff(id){
+  state.diffThread = id || state.threadId;
+  state.screen = 'diff';
+  renderAll();
+  const sc = document.querySelector('.screen.is-active .scroll'); if (sc) sc.scrollTop = 0;
+}
+
+function scrollChatBottom(){
+  const sc = $('chatScroll'); if (sc) sc.scrollTop = sc.scrollHeight;
+}
+
+/* ---------------- top-level agent switch ---------------- */
+function agentTitleHTML(){
+  return `${esc(agentName(state.agent))}<span class="tchev" style="display:inline-flex;margin-left:2px">${I.chevD}</span>`;
+}
+function openAgentSheet(){ renderAgentSheet(); openSheet('agentSheet'); }
+function chooseAgent(id){ closeSheets(); setAgent(id); }
+function renderAgentSheet(){
+  const el = $('agentSheet'); if (!el) return;
+  el.innerHTML = `<div class="grabber"></div>
+    <div class="sheet-title">切换 Agent</div>
+    <div class="sheet-sub">切换后，首页、会话、新建都只属于这个 Agent</div>
+    ${AGENTS.map(a => {
+      const list = threads.filter(t => (t.agent || 'codex') === a.id);
+      const w = list.filter(t => t.state === 'waiting').length;
+      return `<button class="srow ${state.agent === a.id ? 'on' : ''}" onclick="chooseAgent('${a.id}')">
+        <span class="hostico">${I.spark}</span>
+        <span class="smain"><span class="sname">${esc(a.name)}</span><span class="smeta">${list.length} 个会话${w ? ' · ' + w + ' 个在等你' : ''}</span></span>
+        ${state.agent === a.id ? `<span class="scheck">${I.check}</span>` : ''}
+      </button>`;
+    }).join('')}
+    <button class="sheet-cancel" onclick="closeSheets()">取消</button>`;
+}
+function setAgent(id){
+  if (state.agent === id) return;
+  state.agent = id;
+  state.host = 'all'; state.search = ''; state.searchOpen = false;
+  renderAll();
+  const sc = document.querySelector('.screen.is-active .scroll'); if (sc) sc.scrollTop = 0;
+  toast('已切到 ' + agentName(id));
+}
+
+/* ---------------- left drawer ---------------- */
+function openDrawer(){ $('drawerBackdrop').classList.add('on'); $('drawer').classList.add('open'); }
+function closeDrawer(){ $('drawerBackdrop').classList.remove('on'); $('drawer').classList.remove('open'); }
+function toggleThemeFromDrawer(){ setTheme(state.theme === 'light' ? 'dark' : 'light'); renderDrawer(); }
+function renderDrawer(){
+  const el = $('drawer'); if (!el) return;
+  const hostRows = [{ id: 'all', name: '全部主机' }, ...HOSTS].map(h => {
+    const online = h.id === 'all' ? null : HOSTS.find(x => x.id === h.id).online;
+    const active = state.host === h.id;
+    const left = h.id === 'all' ? I.grid : `<span class="qdot ${online ? '' : 'off'}"></span>`;
+    return `<button class="drow ${active ? 'on' : ''}" onclick="chooseHost('${h.id}')">
+      <span class="dico">${left}</span>
+      <span>${esc(h.name)}</span>
+      ${active ? `<span class="dright" style="color:var(--text); display:flex">${I.check}</span>` : (h.id === 'all' ? '' : `<span class="dright">${online ? '在线' : '离线'}</span>`)}
+    </button>`;
+  }).join('');
+  el.innerHTML = `
+    <div class="dhead"><div class="dlogo">AP</div><div><div class="dname">Agent Pocket</div><div class="dsub">本地直连 · ${HOSTS.filter(h => h.online).length} 台电脑在线</div></div></div>
+    <div class="dsec">主机</div>
+    ${hostRows}
+    <div class="dsec">其他</div>
+    <button class="drow" onclick="closeDrawer();go('me')"><span class="dico">${I.settings}</span>设置<span class="dright">›</span></button>
+    <button class="drow" onclick="toggleThemeFromDrawer()"><span class="dico">${I.moon}</span>外观<span class="dright">${state.theme === 'light' ? '浅色' : '深色'} ›</span></button>
+    <button class="drow" onclick="closeDrawer();toast('帮助与反馈（演示）')"><span class="dico">${I.help}</span>帮助与反馈</button>
+    <button class="drow" onclick="closeDrawer();toast('Agent Pocket 2.9 设计稿')"><span class="dico">${I.info}</span>关于 Agent Pocket</button>
+    <div style="flex:1 1 auto"></div>
+    <div class="dsec">当前 AGENT</div>
+    <div style="padding:0 8px; font-size:13px; color:var(--muted); line-height:1.6">${esc(agentName(state.agent))}<br><span style="font-size:11.5px">在顶部切换 Agent，不在这个菜单里</span></div>`;
+}
+
+/* ---------------- state icon ---------------- */
+function stateIcon(st){
+  if (st === 'running') return '<span class="ricon"><span class="rspin"></span></span>';
+  if (st === 'waiting') return `<span class="ricon">${I.question}</span>`;
+  if (st === 'done') return `<span class="ricon">${I.circleCheck}</span>`;
+  if (st === 'failed') return `<span class="ricon">${I.fail}</span>`;
+  return `<span class="ricon">${I.stop}</span>`;
+}
+
+/* ---------------- home ---------------- */
+function waitingCard(t){
+  if (t.kind === 'question'){
+    return `<div class="wcard">
+      <div class="eyebrow"><span class="dot"></span>等你回答 · ${esc(t.age)}</div>
+      <div class="wtitle" onclick="openThread('${t.id}')">${esc(t.title)}</div>
+      <div class="wq">${esc(t.q)}</div>
+      ${t.options.map((o, i) => `<button class="opt" onclick="pickOption('${t.id}',${i})"><span class="optno">${String.fromCharCode(65 + i)}</span>${esc(o)}</button>`).join('')}
+      <div class="wfoot"><span>${esc(t.host)} · ${esc(t.project)}</span><span class="go" onclick="openThread('${t.id}')">打开 ›</span></div>
+    </div>`;
+  }
+  return `<div class="wcard">
+    <div class="eyebrow"><span class="dot"></span>等你批准 · ${esc(t.age)}</div>
+    <div class="wtitle" onclick="openThread('${t.id}')">${esc(t.title)}</div>
+    <div class="wq">请求执行一条命令</div>
+    <div class="cmdmini">gh pr comment 213 --body "OnePage 结论：…"</div>
+    <div class="wactions">
+      <button class="abtn" onclick="decide('${t.id}','once')">允许一次</button>
+      <button class="abtn ghost" onclick="decide('${t.id}','deny')">拒绝</button>
+      <span class="go" style="margin-left:auto" onclick="openThread('${t.id}')">查看 ›</span>
+    </div>
+  </div>`;
+}
+
+function rowHTML(t, more){
+  return `<div class="row" onclick="openThread('${t.id}')">
+    ${stateIcon(t.state)}
+    <div class="row-main">
+      <div class="r-title">${esc(t.title)}</div>
+      <div class="r-sub">${esc(t.host)} · ${esc(t.project)}</div>
+    </div>
+    <div class="r-end">${t.state === 'running' ? (t.started || '运行中') : esc(t.age || '')}</div>
+    ${more ? `<button class="rowmore" onclick="event.stopPropagation();openThreadMenu('${t.id}')" aria-label="会话操作">${I.dots}</button>` : ''}
+  </div>`;
+}
+
+function renderHome(){
+  $('homeAgentBtn').innerHTML = agentTitleHTML();
+  const all = threads.filter(t => (t.agent || 'codex') === state.agent && (state.host === 'all' || t.host === state.host));
+  const waiting = all.filter(t => t.state === 'waiting');
+  const running = all.filter(t => t.state === 'running');
+  const finished = all.filter(t => ['done','failed','stopped'].includes(t.state)).sort((a,b) => (a.mins ?? 0) - (b.mins ?? 0)).slice(0, 5);
+  let html = '';
+  if (waiting.length){
+    html += `<div class="sec"><h2>要你处理</h2><span class="cnt">${waiting.length}</span></div>`;
+    html += waiting.map(waitingCard).join('');
+  }
+  if (running.length){
+    html += `<div class="sec"><h2>正在跑</h2><span class="cnt">${running.length}</span></div>`;
+    html += running.map(t => rowHTML(t)).join('');
+  }
+  if (finished.length){
+    html += `<div class="sec"><h2>最近完成</h2><span class="cnt">${finished.length}</span></div>`;
+    html += finished.map(t => rowHTML(t)).join('');
+  }
+  if (!all.length){
+    html = `<div class="empty">这台主机还没有会话<br><br><button class="abtn" onclick="openNew()">＋ 新会话</button></div>`;
+  }
+  $('homeBody').innerHTML = html;
+}
+
+function pickOption(id, idx){
+  const t = getThread(id); if (!t || !t.options) return;
+  state.threadId = id;
+  state.chatBack = state.screen === 'sessions' ? 'sessions' : 'home';
+  state.screen = 'chat';
+  state.draft = t.options[idx];
+  state.plan = false; state.mode = 'queue';
+  renderAll();
+  scrollChatBottom();
+  setTimeout(() => { const ta = $('composerText'); if (ta){ autosize(ta); ta.focus(); } }, 60);
+  toast('已填入草稿，按发送来回答');
+}
+
+/* ---------------- sessions ---------------- */
+function toggleSearch(){
+  state.searchOpen = !state.searchOpen;
+  if (!state.searchOpen) state.search = '';
+  renderSessions();
+  if (state.searchOpen){
+    const el = $('searchInput'); el.value = state.search;
+    setTimeout(() => el.focus(), 50);
+  }
+}
+function onSearch(v){ state.search = v; renderSessions(); }
+
+function secHead(label, count, hostId){
+  let dot = '';
+  if (hostId){
+    const h = HOSTS.find(x => x.id === hostId);
+    dot = `<span class="qdot ${h && h.online ? '' : 'off'}" style="margin-right:6px;vertical-align:1px"></span>`;
+  }
+  return `<div class="sec tight"><h2>${dot}${esc(label)}</h2><span class="cnt">${count}</span></div>`;
+}
+
+function setGroup(g){ state.group = g; renderSessions(); }
+function toggleSort(){ state.sort = state.sort === 'new' ? 'old' : 'new'; renderSessions(); }
+
+function renderSessions(){
+  $('sessAgentBtn').innerHTML = agentTitleHTML();
+  const groups = [['time','时间'], ['project','项目'], ['workspace','工作区']];
+  $('sessToolbar').innerHTML = `<span class="tblabel">分组</span>
+    <div class="gseg">${groups.map(([k,l]) => `<button class="${state.group === k ? 'on' : ''}" onclick="setGroup('${k}')">${l}</button>`).join('')}</div>
+    <button class="sortbtn" onclick="toggleSort()">${state.sort === 'new' ? '最新 ↓' : '最早 ↑'}</button>`;
+
+  let list = threads.filter(t => (t.agent || 'codex') === state.agent && (state.host === 'all' || t.host === state.host));
+  if (state.search.trim()){
+    const q = state.search.trim().toLowerCase();
+    list = list.filter(t => (t.title + ' ' + t.project + ' ' + t.host).toLowerCase().includes(q));
+  }
+
+  const pinned = list.filter(t => t.pinned).sort((a,b) => (a.mins ?? 0) - (b.mins ?? 0));
+  const rest = list.filter(t => !t.pinned).sort((a,b) => state.sort === 'new' ? ((a.mins ?? 0) - (b.mins ?? 0)) : ((b.mins ?? 0) - (a.mins ?? 0)));
+
+  let html = '';
+  if (pinned.length){
+    html += secHead('置顶', pinned.length) + pinned.map(t => rowHTML(t, true)).join('');
+  }
+  if (rest.length){
+    if (state.group === 'time'){
+      const buckets = [['今天', 0, 1440], ['昨天', 1440, 2880], ['本周', 2880, 10080], ['更早', 10080, Infinity]];
+      for (const [label, lo, hi] of buckets){
+        const items = rest.filter(t => { const m = t.mins ?? 0; return m >= lo && m < hi; });
+        if (items.length) html += secHead(label, items.length) + items.map(t => rowHTML(t, true)).join('');
+      }
+    } else if (state.group === 'project'){
+      const map = new Map();
+      rest.forEach(t => { if (!map.has(t.project)) map.set(t.project, []); map.get(t.project).push(t); });
+      [...map.entries()]
+        .sort((a,b) => Math.min(...a[1].map(x => x.mins ?? 0)) - Math.min(...b[1].map(x => x.mins ?? 0)))
+        .forEach(([name, items]) => { html += secHead(name, items.length) + items.map(t => rowHTML(t, true)).join(''); });
+    } else {
+      const map = new Map();
+      rest.forEach(t => { if (!map.has(t.host)) map.set(t.host, []); map.get(t.host).push(t); });
+      const order = ['devbox','mac','imac'];
+      [...map.entries()]
+        .sort((a,b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+        .forEach(([name, items]) => { html += secHead(name, items.length, name) + items.map(t => rowHTML(t, true)).join(''); });
+    }
+  }
+  if (!list.length) html = '<div class="empty">没有匹配的会话</div>';
+  $('sessList').innerHTML = html;
+  const scopeThreads = threads.filter(t => (t.agent || 'codex') === state.agent && (state.host === 'all' || t.host === state.host));
+  $('sessMeta').textContent = `${scopeThreads.length} 个会话 · ${scopeThreads.filter(t => t.state === 'waiting').length} 个在等你`;
+  $('searchWrap').style.display = state.searchOpen ? 'block' : 'none';
+}
+
+/* ---------------- thread action sheet ---------------- */
+function openThreadMenu(id){
+  state.menuThread = id;
+  renderThreadSheet();
+  openSheet('threadSheet');
+}
+function togglePin(id){
+  const t = getThread(id); if (!t) return;
+  t.pinned = !t.pinned;
+  closeSheets();
+  renderAll();
+  toast(t.pinned ? '已置顶' : '已取消置顶');
+}
+function renderThreadSheet(){
+  const box = $('threadSheet');
+  const t = getThread(state.menuThread);
+  if (!t){ box.innerHTML = ''; return; }
+  box.innerHTML = `
+    <div class="grabber"></div>
+    <div class="sheet-title">${esc(t.title)}</div>
+    <div class="sheet-sub">${esc(t.host)} · ${esc(t.project)}</div>
+    <button class="srow" onclick="togglePin('${t.id}')">
+      <span class="hostico">${I.pin}</span>
+      <span class="smain"><span class="sname">${t.pinned ? '取消置顶' : '置顶'}</span><span class="smeta">${t.pinned ? '回到 时间 / 项目 / 工作区 分组里' : '固定在最上面，切换分组也在'}</span></span>
+    </button>
+    <button class="srow" onclick="closeSheets();toast('重命名（演示）')">
+      <span class="hostico">${I.pencil}</span>
+      <span class="smain"><span class="sname">重命名</span><span class="smeta">改一个更好认的标题</span></span>
+    </button>
+    <button class="srow" onclick="closeSheets();toast('已标记未读（演示）')">
+      <span class="hostico">${I.unread}</span>
+      <span class="smain"><span class="sname">标记未读</span><span class="smeta">在行首留一个未读点</span></span>
+    </button>
+    <button class="srow" onclick="closeSheets();toast('已归档（演示）')">
+      <span class="hostico">${I.archive}</span>
+      <span class="smain"><span class="sname">归档</span><span class="smeta">收进归档列表，不删除</span></span>
+    </button>
+    <button class="sheet-cancel" onclick="closeSheets()">取消</button>`;
+}
+
+/* ---------------- chat rendering ---------------- */
+function userMsg(text, tag){
+  return `<div class="msg user">${tag ? `<div class="mtag">${esc(tag)}</div>` : ''}<div class="bubble">${esc(text)}</div></div>`;
+}
+function agentMD(html){ return `<div class="md">${html}</div>`; }
+function workBlock(label, steps, link){
+  return `<div class="workblock">
+    <button class="worktoggle" onclick="this.parentElement.classList.toggle('open')"><span class="wtri">${I.tri}</span><span>${label}</span></button>
+    <div class="workbody">${steps.map(s => `<div class="wstep">${esc(s)}</div>`).join('')}${link || ''}</div>
+  </div>`;
+}
+function questionCard(t){
+  if (t.answered){
+    return `<div class="qcard done">
+      <div class="eyebrow"><span class="dot ok"></span>已回答</div>
+      <div class="qtitle">${esc(t.q)}</div>
+      <div class="answerline">${esc(t.answered)}</div>
+    </div>`;
+  }
+  return `<div class="qcard">
+    <div class="eyebrow"><span class="dot"></span>等你回答 · 问题 1</div>
+    <div class="qtitle">${esc(t.q)}</div>
+    ${t.options.map((o, i) => `<button class="opt" onclick="pickAnswerInChat(${i})"><span class="optno">${String.fromCharCode(65 + i)}</span>${esc(o)}</button>`).join('')}
+    <div class="qhint">点选项会填进输入框，再按发送来回答</div>
+  </div>`;
+}
+function approvalCard(t){
+  const labels = { once: '已允许一次', session: '已允许 · 本会话', always: '已始终允许', deny: '已拒绝' };
+  if (t.decision){
+    return `<div class="qcard ${t.decision === 'deny' ? 'deny' : 'done'}">
+      <div class="eyebrow"><span class="dot ${t.decision === 'deny' ? 'gray' : 'ok'}"></span>${labels[t.decision]}</div>
+      <div class="qtitle">${t.decision === 'deny' ? '你拒绝了这次执行' : '允许 Codex 运行这条命令？'}</div>
+      <pre class="cmd">gh pr comment 213 --body "OnePage 结论：…"</pre>
+    </div>`;
+  }
+  return `<div class="qcard">
+    <div class="eyebrow"><span class="dot"></span>等你批准 · 命令执行</div>
+    <div class="qtitle">允许 Codex 运行这条命令？</div>
+    <pre class="cmd">gh pr comment 213 --body "OnePage 结论：…"</pre>
+    <div class="qmeta">在 devbox 上执行 · 需要联网</div>
+    <div class="btnrow">
+      <button class="abtn" onclick="decide('${t.id}','once')">允许一次</button>
+      <button class="abtn ghost" onclick="decide('${t.id}','session')">本会话允许</button>
+      <button class="abtn ghost" onclick="decide('${t.id}','always')">始终允许</button>
+    </div>
+    <div class="btnrow" style="margin-bottom:0">
+      <button class="denybtn" onclick="decide('${t.id}','deny')">拒绝</button>
+      <span class="qhint" style="margin-left:auto">本会话 = 这个对话里不再问同类</span>
+    </div>
+  </div>`;
+}
+function liveRow(t){
+  return `<div class="liverow"><span class="rspin"></span><span>${t.kind === 'running' ? '正在思考…' : 'Codex 正在处理…'}</span><button class="stoplink" onclick="stopThread('${t.id}')">停止</button></div>`;
+}
+function fileCard(t){
+  return `<button class="filecard" onclick="openDiff('${t.id}')">
+    <span class="fcico">${I.diff}</span>
+    <span class="fcmain">
+      <span class="fctop">改了 ${t.diffFiles} 个文件 <span class="add">+${t.diffAdd}</span> <span class="del">−${t.diffDel}</span></span>
+      <span class="fcsub">AppServerApi.kt · HomeScreen.kt · +2 个</span>
+    </span>
+    <span class="fcarr">${I.chevR}</span>
+  </button>`;
+}
+
+function chatHTML(t){
+  let h = '';
+  if (t.kind === 'question'){
+    h += userMsg('把豆包 Base SDK GridView 的四份技术文档整理成一页，按接入顺序排。');
+    h += workBlock('用时 1 分 40 秒', ['读取 4 个文档 · 32s', '检索相关代码 · 18s', '生成大纲 · 50s']);
+    h += agentMD('整理完了。按 <b>接入 → 鉴权 → 视图 → 埋点</b> 四段排好。<br>文档里两套坐标命名对不上，想先跟你确认：');
+    h += questionCard(t);
+  } else if (t.kind === 'approval'){
+    h += userMsg('把 OnePage 的结论评论到 MR 213。');
+    h += workBlock('用时 40 秒', ['读取 OnePage 结论 · 12s', '检查 MR 评论权限 · 8s', '整理评论正文 · 20s']);
+    h += agentMD('结论我压缩成了一条评论，用 <code>gh</code> 发出去之前先请你批准：');
+    h += approvalCard(t);
+  } else if (t.kind === 'running'){
+    h += userMsg('把富文本与 Markdown 的转换损失整理一下。');
+    h += workBlock('已用 2 分 30 秒', ['读取 3 个文件 · 12s', '检索转换函数 · 8s', '对比两版输出 · 进行中']);
+    h += agentMD('我先扫一遍转换链路里的字段映射，再对比两版输出。');
+  } else if (t.kind === 'done'){
+    h += userMsg(t.topUser || '');
+    if (t.workSec) h += workBlock(t.workSec, t.workSteps || []);
+    if (t.agentHTML) h += agentMD(t.agentHTML);
+    if (t.errorHTML) h += `<div class="errbox">${t.errorHTML}</div>`;
+    if (t.diffAdd) h += fileCard(t);
+  } else if (t.kind === 'new'){
+    h += userMsg(t.newText || '');
+  }
+  (t.extra || []).forEach(m => { h += m.role === 'user' ? userMsg(m.text, m.tag) : agentMD(m.text); });
+  if (t.state === 'running') h += liveRow(t);
+  if (t.replyText) h += agentMD(t.replyText);
+  return h;
+}
+
+function composerHTML(t){
+  const running = t.state === 'running';
+  let placeholder = '给 Codex 发消息…';
+  if (state.plan) placeholder = '描述你想做什么，这一轮先只出计划…';
+  else if (t.kind === 'question' && !t.answered) placeholder = '回答问题，或补充说明…';
+  return `
+  <div class="composer">
+    ${state.plan ? '<div class="planhint">计划模式 · 这一轮只出方案，不改文件</div>' : ''}
+    ${running ? `<div class="modeseg"><button class="${state.mode === 'queue' ? 'on' : ''}" onclick="setMode('queue')">排队</button><button class="${state.mode === 'steer' ? 'on' : ''}" onclick="setMode('steer')">引导</button><span class="modehint">${state.mode === 'queue' ? '当前回合结束后发送' : '立刻插进正在跑的回合'}</span></div>` : ''}
+    ${(running && t.queued && t.queued.length) ? `<div class="queuedline"><span>已排队 ${t.queued.length} 条 · ${esc(t.queued[t.queued.length - 1])}</span><button onclick="clearQueue('${t.id}')">移除</button></div>` : ''}
+    <div class="cfield">
+      <textarea id="composerText" rows="1" placeholder="${placeholder}" oninput="onDraft(this)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send();}">${esc(state.draft)}</textarea>
+      <button class="sendbtn" id="sendBtn" onclick="send()" ${state.draft.trim() ? '' : 'disabled'} aria-label="发送">↑</button>
+    </div>
+    <div class="cmeta">
+      <button class="chip sm" onclick="toast('模型：GPT 6.2 Sol · 推理 中（切换模型演示）')">GPT 6.2 Sol · 中</button>
+      <button class="chip sm ${state.plan ? 'on' : ''}" onclick="togglePlan()">计划</button>
+      <span class="stats">548K tok · 上下文 6% · 缓存 85%</span>
+    </div>
+  </div>`;
+}
+
+function renderChat(){
+  const t = getThread(state.threadId) || threads[0];
+  $('chatHead').innerHTML = `<header class="topbar">
+    <button class="iconbtn" onclick="go('${state.chatBack}')" aria-label="返回">${I.back}</button>
+    <div class="topmid-chat">
+      <div class="ctitle">${esc(t.title)}</div>
+      <div class="csub"><span class="qdot ${t.state === 'waiting' ? 'off' : ''}" style="width:5px;height:5px;margin-right:4px"></span>${esc(t.host)} · ${esc(t.project)} · ${stateLabel(t.state)}</div>
+    </div>
+    <button class="iconbtn" onclick="toast('线程操作：重命名 / 置顶 / 归档 / 标记未读')" aria-label="更多">${I.dots}</button>
+  </header>`;
+  $('chatBody').innerHTML = chatHTML(t);
+  $('composer').innerHTML = composerHTML(t);
+  setTimeout(() => { const ta = $('composerText'); if (ta) autosize(ta); }, 0);
+}
+
+function autosize(el){
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 110) + 'px';
+}
+function onDraft(el){
+  state.draft = el.value;
+  autosize(el);
+  const b = $('sendBtn'); if (b) b.disabled = !el.value.trim();
+}
+function setMode(m){ state.mode = m; renderChat(); }
+function togglePlan(){ state.plan = !state.plan; renderAll(); scrollChatBottomNoop(); }
+function scrollChatBottomNoop(){ if (state.screen === 'chat') scrollChatBottom(); }
+
+function pickAnswerInChat(idx){
+  const t = getThread(state.threadId); if (!t || !t.options) return;
+  state.draft = t.options[idx];
+  renderChat();
+  setTimeout(() => { const ta = $('composerText'); if (ta){ autosize(ta); ta.focus(); } }, 30);
+  toast('已填入草稿，按发送来回答');
+}
+
+function clearQueue(id){
+  const t = getThread(id); if (!t) return;
+  t.queued = []; renderChat(); toast('已移除排队的消息');
+}
+
+function stopThread(id){
+  const t = getThread(id); if (!t) return;
+  t.state = 'stopped';
+  t.replyText = '已停止这一回合。';
+  renderAll();
+}
+
+function send(){
+  const t = getThread(state.threadId); if (!t) return;
+  const text = state.draft.trim(); if (!text) return;
+  state.draft = '';
+
+  if (t.kind === 'question' && t.state === 'waiting'){
+    t.answered = text;
+    t.state = 'running';
+    renderAll(); scrollChatBottom();
+    setTimeout(() => {
+      t.state = 'done';
+      t.replyText = '收到，按「' + esc(text) + '」继续整理，稍后给你结果。';
+      renderAll(); if (state.screen === 'chat') scrollChatBottom();
+    }, 1500);
+    return;
+  }
+
+  if (t.state === 'running'){
+    if (state.mode === 'steer'){
+      t.extra = t.extra || [];
+      t.extra.push({ role: 'user', text: text, tag: '引导已发送' });
+      toast('已引导：插进正在跑的回合');
+    } else {
+      t.queued = t.queued || [];
+      t.queued.push(text);
+      toast('已排队，当前回合结束后发送');
+    }
+    renderAll(); scrollChatBottom();
+    return;
+  }
+
+  /* done / failed / stopped：直接开始新的一轮（演示） */
+  t.extra = t.extra || [];
+  t.extra.push({ role: 'user', text: text });
+  t.state = 'running';
+  t.replyText = null;
+  renderAll(); scrollChatBottom();
+  setTimeout(() => {
+    t.state = 'done';
+    t.replyText = '收到，我看了一下——这是个演示回复。';
+    renderAll(); if (state.screen === 'chat') scrollChatBottom();
+  }, 1400);
+}
+
+function answerFromCard(id, idx){
+  pickOption(id, idx);
+}
+
+function decide(id, choice){
+  const t = getThread(id); if (!t || t.decision) return;
+  t.decision = choice;
+  const labels = { once: '已允许一次', session: '已允许 · 本会话', always: '已始终允许', deny: '已拒绝' };
+  if (choice === 'deny'){
+    t.state = 'done';
+    t.replyText = '好的，这条评论先不发。';
+    if (state.screen === 'home' || state.screen === 'chat') { renderAll(); if (state.screen === 'chat') scrollChatBottom(); }
+    toast('已拒绝这次请求');
+    return;
+  }
+  t.state = 'running';
+  renderAll();
+  if (state.screen === 'chat') scrollChatBottom();
+  toast(labels[choice]);
+  setTimeout(() => {
+    t.state = 'done';
+    t.replyText = '已把评论发到 MR 213（devbox）。';
+    renderAll();
+    if (state.screen === 'chat') scrollChatBottom();
+  }, 1700);
+}
+
+/* ---------------- diff ---------------- */
+function diffLinesHTML(lines){
+  return lines.map(l => {
+    if (l.t === 'hunk') return `<div class="dline hunk"><span class="dln"></span><span class="dtx">${esc(l.s)}</span></div>`;
+    return `<div class="dline ${l.t}"><span class="dln">${l.n || ''}</span><span class="dtx">${esc(l.s)}</span></div>`;
+  }).join('');
+}
+function renderDiff(){
+  const t = getThread(state.diffThread) || getThread('t6') || threads[0];
+  const hasDiff = DIFF && DIFF.length;
+  $('diffRoot').innerHTML = `
+    <header class="topbar">
+      <button class="iconbtn" onclick="state.screen='chat';state.threadId=state.diffThread;renderAll();" aria-label="返回对话">${I.back}</button>
+      <div class="topbar-title" style="cursor:default">改动</div>
+      <button class="iconbtn" onclick="toast('分享 / 复制补丁（演示）')" aria-label="更多">${I.dots}</button>
+    </header>
+    <div class="scroll">
+      <div class="diffsum"><span>${t.title ? esc(t.title) : '改动'}</span><span class="dnum"><span class="add">+${t.diffAdd || 128}</span> <span class="del">−${t.diffDel || 34}</span></span></div>
+      ${hasDiff ? DIFF.map((f, i) => `
+        <details class="dfile" ${i === 0 ? 'open' : ''}>
+          <summary>
+            <span class="fchev">${I.chevR}</span>
+            <span class="dname"><span class="dir">${esc(f.dir)}</span><span class="fn">${esc(f.name)}</span></span>
+            <span class="dstats"><span class="add">+${f.add}</span> <span class="del">−${f.del}</span></span>
+          </summary>
+          <div class="dlines">${diffLinesHTML(f.lines)}</div>
+        </details>`).join('') : '<div class="empty">没有可显示的改动</div>'}
+      <div style="height:24px"></div>
+    </div>`;
+}
+
+/* ---------------- new thread ---------------- */
+function setNewHost(id){ state.newHost = id; renderNew(); }
+function setNewProject(id){ state.newProject = id; renderNew(); }
+function onNewText(el){ state.newText = el.value; const b = $('startBtn'); if (b) b.disabled = !el.value.trim(); }
+
+function renderNew(){
+  $('newRoot').innerHTML = `
+    <header class="topbar">
+      <button class="iconbtn" onclick="go('home')" aria-label="关闭">${I.close}</button>
+      <div class="topbar-title" style="cursor:default">新会话</div>
+      <span class="w40"></span>
+    </header>
+    <div class="scroll">
+      <div class="bodypad" style="padding-top:2px">
+        <div style="font-size:12px; color:var(--muted); margin:0 2px 4px">用 ${esc(agentName(state.agent))} 创建</div>
+        <div class="flabel">在哪台电脑</div>
+        <div class="chips pad0">
+          ${HOSTS.map(h => `<button class="chip ${state.newHost === h.id ? 'on' : ''} ${h.online ? '' : 'dim'}" onclick="${h.online ? `setNewHost('${h.id}')` : `toast('${esc(h.name)} 离线')`}"><span class="qdot ${h.online ? '' : 'off'}"></span>${esc(h.name)}</button>`).join('')}
+        </div>
+        <div class="flabel">项目</div>
+        <div class="plist">
+          ${PROJECTS.map(p => `<button class="prow ${state.newProject === p.id ? 'on' : ''}" onclick="setNewProject('${p.id}')">
+            <span class="picon">${I.folder}</span><span class="pname">${esc(p.name)}</span><span class="ppath">${esc(p.path)}</span>
+            ${state.newProject === p.id ? `<span class="pcheck">${I.checkSm}</span>` : ''}
+          </button>`).join('')}
+        </div>
+        <div class="flabel">想让 Codex 做什么</div>
+        <textarea id="newText" class="newtext" rows="4" placeholder="用一句话描述任务…" oninput="onNewText(this)">${esc(state.newText)}</textarea>
+        <div class="chips pad0">
+          <button class="chip sm" onclick="toast('模型：GPT 6.2 Sol · 推理 中（演示）')">GPT 6.2 Sol · 中</button>
+          <button class="chip sm ${state.plan ? 'on' : ''}" onclick="togglePlan()">计划</button>
+        </div>
+      </div>
+      <div style="height:100px"></div>
+    </div>
+    <div class="composer compact">
+      <button class="startbtn" id="startBtn" onclick="createThread()" ${state.newText.trim() ? '' : 'disabled'}>开始 →</button>
+    </div>`;
+  if (state.plan){
+    const box = document.querySelector('#newRoot .bodypad');
+    if (box) box.insertAdjacentHTML('afterbegin', '<div class="planhint" style="margin:0 2px 8px">计划模式 · 先出方案，不改文件</div>');
+  }
+}
+
+function createThread(){
+  const text = state.newText.trim();
+  if (!text){ toast('先写一句要做什么'); return; }
+  const t = { id: 'nt' + Date.now(), title: text.slice(0, 20), host: state.newHost, project: state.newProject, agent: state.agent,
+    state: 'running', kind: 'new', mins: 0, age: '刚刚', pinned: false, newText: text, extra: [], queued: [] };
+  threads.unshift(t);
+  state.threadId = t.id;
+  state.chatBack = 'home';
+  state.screen = 'chat';
+  state.newText = '';
+  state.draft = '';
+  state.plan = false;
+  renderAll();
+  scrollChatBottom();
+  setTimeout(() => {
+    t.state = 'done';
+    t.replyText = '我先看了一下项目结构，<b>已经有思路了</b>。要我先出个方案吗？';
+    renderAll();
+    if (state.screen === 'chat') scrollChatBottom();
+  }, 2200);
+}
+
+/* ---------------- me ---------------- */
+/* ---------------- computer: terminal + screen ---------------- */
+let termLines = [
+  { t: 'dim', s: 'Last login: Thu Dec 25 14:52:10 2026 from 192.168.31.177' },
+  { t: 'cmd', s: 'git status' },
+  { t: 'out', s: 'On branch main' },
+  { t: 'out', s: "Your branch is up to date with 'origin/main'." },
+  { t: 'out', s: 'nothing to commit, working tree clean' },
+  { t: 'cmd', s: 'ls' },
+  { t: 'out', s: 'README.md   app   build.gradle.kts   gradle.properties   settings.gradle.kts' },
+];
+let termLast = 'ls';
+
+function setCompTab(tab){ state.compTab = tab; renderComputer(); }
+function setTouch(mode){ state.touchMode = mode; renderComputer(); toast(mode === 'trackpad' ? '触控板模式' : '直接触控模式'); }
+function startStream(){
+  state.stream = 'connecting';
+  renderComputer();
+  setTimeout(() => { if (state.stream === 'connecting'){ state.stream = 'live'; renderComputer(); } }, 1100);
+}
+function stopStream(){ state.stream = 'idle'; state.fs = false; renderAll(); toast('已断开 Moonlight 串流'); }
+
+function enterFullscreen(){
+  if (state.stream !== 'live'){ toast('先开始串流再全屏'); return; }
+  state.fs = true;
+  state.touchMode = 'touch';
+  renderAll();
+}
+function exitFullscreen(){
+  if (!state.fs) return;
+  state.fs = false;
+  renderAll();
+  toast('已退出全屏');
+}
+function renderFs(){
+  const el = $('fs'); if (!el) return;
+  el.classList.toggle('open', !!state.fs);
+  document.body.style.overflow = state.fs ? 'hidden' : '';
+  if (!state.fs) return;
+  const h = HOSTS.find(x => x.id === state.host) || HOSTS[0];
+  el.innerHTML = `<div class="fs-stage">
+    <div class="streambg"></div>
+    <div class="sdesk">
+      <div class="sbar"><span>● ${esc(h.name)}</span><span>15:24</span></div>
+      <div class="swin">
+        <div class="swinbar"><span class="swindot"></span><span class="swindot"></span><span class="swindot"></span>　Codex — ${esc(h.name)}</div>
+        <div class="swinbody"><span class="d">$ pnpm test</span><br><span class="g">✓ 34 passed (2.1s)</span><br>Build success<br><span class="d">› 继续问我任何事…</span></div>
+      </div>
+    </div>
+    <div class="fs-top">
+      <button class="fs-exit" onclick="exitFullscreen()">← 退出全屏</button>
+      <span class="fs-host">Moonlight · ${esc(h.name)}</span>
+      <span class="fs-meta">1080p · 60 fps · 12 ms</span>
+    </div>
+    <div class="fs-bottom">
+      <span class="fs-hint">横屏全屏 · 直接触控 · 在画面上点按 / 拖动</span>
+      <span style="display:flex;gap:8px"><button class="fs-key" onclick="toast('键盘已弹出（演示）')">键盘</button><button class="fs-key" onclick="toast('已锁定横屏（演示）')">锁定横屏</button></span>
+    </div>
+  </div>`;
+}
+
+function termHTML(h){
+  const lines = termLines.map(l => {
+    if (l.t === 'cmd') return `<div class="tline"><span class="tprompt">${esc(h.name)}:~/code/mcp-sdk $</span> ${esc(l.s)}</div>`;
+    if (l.t === 'dim') return `<div class="tline dim">${esc(l.s)}</div>`;
+    if (l.t === 'err') return `<div class="tline terr">${esc(l.s)}</div>`;
+    return `<div class="tline">${esc(l.s)}</div>`;
+  }).join('');
+  return `<div class="termwrap">
+    <div class="term" id="term">${lines}<div class="tline"><span class="tprompt">${esc(h.name)}:~/code/mcp-sdk $</span> <span style="opacity:.35">▍</span></div></div>
+    <div class="termkeys">
+      <button class="tkey" onclick="termKey('ctrl-c')">Ctrl-C</button>
+      <button class="tkey" onclick="termKey('tab')">Tab</button>
+      <button class="tkey" onclick="termKey('up')">↑ 上一条</button>
+      <button class="tkey" onclick="termKey('esc')">Esc</button>
+    </div>
+    <div class="termfoot">
+      <span class="tprompt">$</span>
+      <input id="termInput" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="输入命令，回车执行" value="${esc(state.termText)}" oninput="state.termText=this.value" onkeydown="if(event.key==='Enter'){termRun();}"/>
+      <button onclick="termRun()">执行</button>
+    </div>
+  </div>`;
+}
+
+function termRun(){
+  const cmd = (state.termText || '').trim(); if (!cmd) return;
+  state.termText = '';
+  termLast = cmd;
+  termLines.push({ t: 'cmd', s: cmd });
+  const out = (s, t) => termLines.push({ t: t || 'out', s });
+  if (cmd === 'clear'){ termLines = []; renderComputer(); return; }
+  if (cmd === 'ls' || cmd === 'ls -la') out('README.md   app   build.gradle.kts   gradle.properties   settings.gradle.kts');
+  else if (cmd === 'pwd') out('/home/bytedance/code/mcp-sdk');
+  else if (cmd === 'whoami') out('bytedance');
+  else if (cmd === 'date') out('Thu Dec 25 15:24:33 CST 2026');
+  else if (cmd === 'git status'){ out('On branch main'); out("Your branch is up to date with 'origin/main'."); out('nothing to commit, working tree clean'); }
+  else if (cmd === 'htop') out('htop: 交互界面演示里不展示（真实终端里会接管全屏）', 'dim');
+  else out('zsh: command not found: ' + cmd, 'err');
+  renderComputer();
+  const t = $('term'); if (t) t.scrollTop = t.scrollHeight;
+  setTimeout(() => { const i = $('termInput'); if (i) i.focus(); }, 30);
+}
+
+function termKey(key){
+  if (key === 'up'){
+    if (!termLast) return;
+    state.termText = termLast;
+    renderComputer();
+    const i = $('termInput'); if (i) i.focus();
+    return;
+  }
+  if (key === 'ctrl-c'){ termLines.push({ t: 'dim', s: '^C' }); state.termText = ''; renderComputer(); toast('已发送 Ctrl-C'); return; }
+  if (key === 'tab'){ toast('Tab 补全（演示）'); return; }
+  if (key === 'esc'){ state.termText = ''; renderComputer(); }
+}
+
+function screenHTML(h){
+  if (state.stream === 'idle'){
+    return `<div class="streamwrap">
+      <div class="screenidle">
+        <div class="si-ico">${I.monitor}</div>
+        <h3>Moonlight 串流</h3>
+        <p>直接在这里查看并控制 <b>${esc(h.name)}</b> 的屏幕<br>Sunshine 在线 · 192.168.31.45 · 1920×1080</p>
+        <button class="abtn" style="margin-top:6px" onclick="startStream()">开始串流</button>
+      </div>
+      <div class="streammeta"><span>Moonlight / Sunshine</span><span>延迟 12 ms</span></div>
+    </div>`;
+  }
+  if (state.stream === 'connecting'){
+    return `<div class="streamwrap">
+      <div class="screenidle"><span class="rspin" style="width:22px;height:22px"></span><h3 style="font-size:16px">正在连接 Moonlight…</h3><p>${esc(h.name)} · 192.168.31.45</p></div>
+    </div>`;
+  }
+  return `<div class="streamwrap">
+    <div class="streambox">
+      <div class="streambg"></div>
+      <div class="cursor" id="cursor" style="left:${state.cursor.x}%;top:${state.cursor.y}%"></div>
+      <div class="sdesk">
+        <div class="sbar"><span>● ${esc(h.name)}</span><span>15:24</span></div>
+        <div class="swin">
+          <div class="swinbar"><span class="swindot"></span><span class="swindot"></span><span class="swindot"></span>　Codex — ${esc(h.name)}</div>
+          <div class="swinbody"><span class="d">$ pnpm test</span><br><span class="g">✓ 34 passed (2.1s)</span><br>Build success<br><span class="d">› 继续问我任何事…</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="streammeta"><span><span class="qdot" style="margin-right:4px"></span>Moonlight · ${esc(h.name)}</span><span>1080p · 60 fps · 12 ms</span></div>
+    <div class="streamctl">
+      <div class="modeseg" style="margin:0">
+        <button class="${state.touchMode === 'trackpad' ? 'on' : ''}" onclick="setTouch('trackpad')">触控板</button>
+        <button class="${state.touchMode === 'touch' ? 'on' : ''}" onclick="setTouch('touch')">直接触控</button>
+      </div>
+      <button class="abtn ghost" style="margin-left:auto" onclick="enterFullscreen()">全屏</button>
+      <button class="abtn ghost" onclick="toast('键盘已弹出（演示）')">键盘</button>
+      <button class="abtn" onclick="stopStream()">断开</button>
+    </div>
+    ${state.touchMode === 'trackpad'
+      ? `<div class="padwrap"><div class="touchpad" id="touchpad" onpointerdown="padDown(event)" onpointermove="padMove(event)" onpointerup="padUp(event)" onpointercancel="padCancel(event)">
+           <div class="padlabel">触控板</div>
+           <div class="padhint">单指拖动移动光标 · 轻点 = 左键<br>双指轻点 = 右键 · 双指滑动 = 滚动</div>
+         </div></div>`
+      : `<div class="padwrap"><div class="touchpad off">
+           <div class="padlabel">直接触控</div>
+           <div class="padhint">在上方画面上点按 · 长按 = 右键 · 拖动 = 拖动</div>
+         </div></div>`}
+  </div>`;
+}
+
+let padDrag = null;
+function padDown(e){
+  if (state.touchMode !== 'trackpad') return;
+  const el = e.currentTarget;
+  padDrag = { x: e.clientX, y: e.clientY, moved: 0, w: el.clientWidth, h: el.clientHeight };
+  try { el.setPointerCapture(e.pointerId); } catch (_) {}
+  e.preventDefault();
+}
+function padMove(e){
+  if (!padDrag) return;
+  const dx = e.clientX - padDrag.x, dy = e.clientY - padDrag.y;
+  if (!dx && !dy) return;
+  padDrag.moved += Math.abs(dx) + Math.abs(dy);
+  padDrag.x = e.clientX; padDrag.y = e.clientY;
+  state.cursor.x = Math.max(0, Math.min(100, state.cursor.x + dx / padDrag.w * 100 * 1.6));
+  state.cursor.y = Math.max(0, Math.min(100, state.cursor.y + dy / padDrag.h * 100 * 1.6));
+  const c = $('cursor');
+  if (c){ c.style.left = state.cursor.x + '%'; c.style.top = state.cursor.y + '%'; }
+}
+function padUp(e){
+  if (!padDrag) return;
+  const tap = padDrag.moved < 6;
+  padDrag = null;
+  if (tap) padTap();
+}
+function padCancel(){ padDrag = null; }
+function padTap(){
+  const c = $('cursor');
+  if (c){ c.classList.remove('click'); void c.offsetWidth; c.classList.add('click'); }
+  toast('左键点击');
+}
+
+function renderComputer(){
+  const root = $('compRoot'); if (!root) return;
+  if (state.host === 'all'){
+    const picks = HOSTS.map(h => `<button class="pickhost" onclick="chooseHost('${h.id}')">
+        <span class="qdot ${h.online ? '' : 'off'}"></span>
+        <span class="pickmain"><span class="pickname">${esc(h.name)}</span><span class="pickmeta">${h.online ? '在线 · 终端 / 屏幕可用' : '离线 · 唤醒后才能连接'}</span></span>
+        <span class="pchev">${I.chevR}</span>
+      </button>`).join('');
+    root.innerHTML = `<div class="chostline"><span class="qdot off"></span>未选主机<span class="hint">选一台电脑开始</span></div>
+      <div class="scroll"><div class="bodypad" style="padding-top:4px">
+        <div class="sec" style="margin-top:6px"><h2>选择要连接的电脑</h2></div>
+        <div class="c-sub" style="margin:0 2px 12px">终端和屏幕串流都需要一台具体的电脑；选完后也可以从左上角 ≡ 的「主机」里切换。</div>
+        ${picks}
+      </div></div>`;
+    return;
+  }
+  const h = HOSTS.find(x => x.id === state.host);
+  if (!h) return;
+  if (!h.online){
+    root.innerHTML = `<div class="chostline"><span class="qdot off"></span>${esc(h.name)} · 离线<span class="hint">在左侧抽屉切换主机</span></div>
+      <div class="streamwrap"><div class="screenidle"><div class="si-ico">${I.monitor}</div><h3>${esc(h.name)} 离线</h3><p>在电脑上唤醒并保持 ChatGPT / Codex 常驻后，<br>终端与串流才可用。</p><button class="abtn ghost" style="margin-top:6px" onclick="toast('正在重新检测…')">重新检测</button></div></div>`;
+    return;
+  }
+  const tab = state.compTab;
+  root.innerHTML = `
+    <div class="chostline"><span class="qdot"></span>${esc(h.name)} · 在线<span class="hint">在左侧抽屉切换主机</span></div>
+    <div class="ctabs">
+      <button class="ctab ${tab === 'term' ? 'on' : ''}" onclick="setCompTab('term')">终端</button>
+      <button class="ctab ${tab === 'screen' ? 'on' : ''}" onclick="setCompTab('screen')">屏幕</button>
+    </div>
+    ${tab === 'term' ? termHTML(h) : screenHTML(h)}`;
+  const t = $('term'); if (t) t.scrollTop = t.scrollHeight;
+}
+
+/* ---------------- me ---------------- */
+function renderMe(){
+  const root = $('meRoot'); if (!root) return;
+  root.innerHTML = `
+    <header class="topbar">
+      <span class="w40"></span>
+      <div class="topbar-title" style="cursor:default">我的</div>
+      <span class="w40"></span>
+    </header>
+    <div class="scroll"><div class="bodypad">
+      <div class="flabel" style="margin-top:2px">外观</div>
+      <div style="display:inline-flex; background:var(--surface2); padding:3px; border-radius:12px; gap:2px">
+        <button style="border:0;border-radius:9px;padding:8px 16px;font-size:13px;font-weight:650;cursor:pointer;${state.theme === 'light' ? 'background:var(--text);color:var(--bg)' : 'background:transparent;color:var(--muted)'}" onclick="setTheme('light')">浅色</button>
+        <button style="border:0;border-radius:9px;padding:8px 16px;font-size:13px;font-weight:650;cursor:pointer;${state.theme === 'dark' ? 'background:var(--text);color:var(--bg)' : 'background:transparent;color:var(--muted)'}" onclick="setTheme('dark')">深色</button>
+      </div>
+
+      <div class="sec"><h2>电脑与连接</h2></div>
+      <div class="card">
+        <div class="c-head"><span class="qdot"></span>devbox <span class="pill" style="margin-left:auto">已连接</span></div>
+        <div class="c-sub" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">ws://10.74.53.192:3199</div>
+        <div class="c-sub">Codex 0.172.0 · 延迟 12 ms · 刚刚同步</div>
+        <div class="hr"></div>
+        <div style="display:flex;gap:8px"><button class="abtn ghost" onclick="toast('已断开连接（演示）')">断开</button><button class="abtn" onclick="toast('正在重连…')">重新连接</button></div>
+      </div>
+      ${HOSTS.map(h => `<div class="hostrow">
+        <span class="qdot ${h.online ? '' : 'off'}"></span>
+        <div style="flex:1 1 auto"><div class="hn">${esc(h.name)}</div><div class="hm">${esc(h.meta)}</div></div>
+        <span class="pill ${h.online ? '' : 'gray'}">${h.online ? '在线' : '离线'}</span>
+      </div>`).join('')}
+      <button class="setrow" style="width:100%;border:0;background:transparent;color:var(--text);cursor:pointer;text-align:left" onclick="openSheet('hostSheet')"><span>＋ 配对新电脑</span><span style="color:var(--faint)">›</span></button>
+      <div class="c-sub" style="margin:2px 2px 0">要切换连哪台电脑，请在左侧抽屉的「主机」里选。</div>
+
+      <div class="sec"><h2>串流与看门狗</h2></div>
+      <div class="card">
+        <div class="c-head">Moonlight / Sunshine <span class="pill" style="margin-left:auto">Sunshine 在线</span></div>
+        <div class="c-sub">192.168.31.45 · 在「电脑 → 屏幕」tab 里使用</div>
+      </div>
+      <div class="card">
+        <div class="c-head">看门狗 <span class="pill" style="margin-left:auto">正常</span></div>
+        <div class="c-sub">10.37.79.129:3090 · 最近上报 12 秒前</div>
+      </div>
+
+      <div class="sec"><h2>偏好</h2></div>
+      <div class="card" style="padding:0 14px">
+        <div class="setrow"><span>通知</span><span class="pill">等你 / 完成时提醒</span></div>
+        <div class="setrow"><span>审批默认</span><span style="color:var(--muted);font-size:12.5px">每次询问 ›</span></div>
+        <div class="setrow"><span>模型</span><span style="color:var(--muted);font-size:12.5px">GPT 6.2 Sol ›</span></div>
+      </div>
+
+      <div class="sec"><h2>关于</h2></div>
+      <div class="card">
+        <div class="c-row"><span>Agent Pocket</span><span class="ck">2.9 设计稿 · 交互原型</span></div>
+        <div class="c-row"><span>检查更新</span><span class="ck">已是最新 ›</span></div>
+      </div>
+    </div></div>`;
+}
+
+/* ---------------- host sheet ---------------- */
+function renderHostSheet(){
+  const rows = [{ id: 'all', name: '全部主机', meta: '同一屏看所有电脑的任务' }].concat(HOSTS.map(h => ({ id: h.id, name: h.name, meta: h.meta, online: h.online })));
+  $('hostSheet').innerHTML = `
+    <div class="grabber"></div>
+    <div class="sheet-title">在哪台电脑上继续</div>
+    <div class="sheet-sub">切换后，首页和会话只显示这台电脑的任务</div>
+    ${rows.map(r => `<button class="srow ${state.host === r.id ? 'on' : ''}" onclick="chooseHost('${r.id}')">
+      <span class="hostico">${r.id === 'all' ? I.grid : I.laptop}</span>
+      <span class="smain"><span class="sname">${r.id !== 'all' ? `<span class="qdot ${r.online ? '' : 'off'}" style="margin-right:5px"></span>` : ''}${esc(r.name)}</span><span class="smeta">${esc(r.meta)}</span></span>
+      ${state.host === r.id ? `<span class="scheck">${I.check}</span>` : ''}
+    </button>`).join('')}
+    <div class="sheet-divider"></div>
+    <button class="srow" onclick="closeSheets();toast('配对：扫电脑上的二维码，或输入配对码')">
+      <span class="hostico">${I.plus}</span><span class="smain"><span class="sname">配对新电脑</span><span class="smeta">扫码 / 输入配对码</span></span>
+    </button>
+    <button class="sheet-cancel" onclick="closeSheets()">取消</button>`;
+}
+
+/* ---------------- master render ---------------- */
+function renderBadges(){
+  const n = threads.filter(t => (t.agent || 'codex') === state.agent && (state.host === 'all' || t.host === state.host) && t.state === 'waiting').length;
+  const b = $('tabBadge'); b.textContent = n; b.classList.toggle('on', n > 0);
+}
+
+function renderAll(){
+  $('phone').dataset.theme = state.theme;
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('is-active', s.dataset.screen === state.screen));
+  $('tabbar').style.display = isMain(state.screen) ? 'flex' : 'none';
+  document.querySelectorAll('.tabbtn').forEach(b => b.classList.toggle('on', b.dataset.tab === state.screen));
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === state.theme));
+  renderHome();
+  renderSessions();
+  renderChat();
+  renderDiff();
+  renderNew();
+  renderComputer();
+  renderFs();
+  renderMe();
+  renderHostSheet();
+  renderThreadSheet();
+  renderAgentSheet();
+  renderDrawer();
+  renderBadges();
+}
+
+/* ---------------- boot ---------------- */
+renderAll();
+if (new URLSearchParams(location.search).get('theme') === 'dark') setTheme('dark');
+const bootHash = location.hash.replace('#', '');
+if (bootHash) demo(bootHash);
+window.addEventListener('hashchange', () => { const h = location.hash.replace('#', ''); if (h) demo(h); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (state.fs){ exitFullscreen(); return; } closeSheets(); closeDrawer(); } });
+</script>
+</body>
+</html>
