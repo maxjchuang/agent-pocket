@@ -23,6 +23,10 @@
   逐屏交互、文案、状态与数据映射。
 - **[implementation-plan-v2.9.md](implementation-plan-v2.9.md)** — 实施落地计划：分期、文件、
   验收标准、后端依赖与风险。
+- **[implementation-status-v2.9.md](implementation-status-v2.9.md)** — 实际落地到哪了、真机验证结果、
+  已知差距与下一步。
+- **[implementation-shots/](implementation-shots/)** — v2.9 真机（Xiaomi 13）截图：首页 / 会话 / 抽屉 /
+  终端（真实 PTY）/ 屏幕 tab / 我的 / 新会话 / 对话 / 新建成功。
 
 ## 调研记录（官方 Codex 手机端参考）
 

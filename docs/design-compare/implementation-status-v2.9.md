@@ -3,8 +3,8 @@
 - 日期：2026-12-25
 - 标准：`prototype.html` + `design-spec-v2.9.md`
 - 计划：`implementation-plan-v2.9.md`
-- 状态：**代码已写完、`assembleDebug` 通过**；真机（c3c50c49）在实现过程中从 adb 掉线，
-  本轮没能完成真机安装/截图验收，见 §4。
+- 状态：**代码已写完、`assembleDebug` 通过、真机（Xiaomi 13，c3c50c49）安装并走查通过**（见 §4；
+  真机截图在 `implementation-shots/`）。
 
 ---
 
@@ -137,29 +137,40 @@
 
 ---
 
-## 4. 验证状态
+## 4. 验证状态（2026-12-25 16:30 更新：真机已验）
 
-- ✅ `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew assembleDebug` → BUILD SUCCESSFUL（多次，最终 2.9）。
-- ✅ 协议实测：`command/exec` PTY（本机 app-server）；`thread/start` + resume 的坑。
-- ❌ **真机安装 / 真机走查没有做**：实现过程中 `adb devices` 从 `c3c50c49` 变成空（USB 层已看不到设备），
-  重启 adb server、换用 `adb mdns` 也没有设备；环境里没有 emulator / AVD。
-  所以**界面在真机上的渲染、聚合刷新性能、终端交互、新会话流程都还没有截图/dumpsys 级验证**。
+- ✅ `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew assembleDebug` → BUILD SUCCESSFUL（versionName 2.9 / versionCode 11）。
+- ✅ 协议实测：`command/exec` PTY（本机 app-server 0.172.0）；`thread/start` + 新会话不能 resume 的坑。
+- ✅ **真机（Xiaomi 13，c3c50c49，1080×2400）**：`adb install -r app-debug.apk` 成功；冷启动到首页无 FATAL
+  （logcat 无 AndroidRuntime/FATAL）。走查截图见 **`implementation-shots/`**：
+  - `01-home.png`：首页（顶栏 ≡ / **Codex ⌄** / 🔍、最近完成 6 条、FAB、底部 4 tab）。
+  - `02-sessions.png`：会话页（时间/项目/工作区 + 最新↓、`14 个会话 · 0 个在等你`、置顶 7 条、今天分组）。
+  - `03-drawer.png`：左侧抽屉（全部主机 + 4 台，1 在线 3 离线，在线点 / ✓、设置/外观/帮助/关于、当前 AGENT）。
+  - `04-terminal.png` / `05-terminal-pwd.png`：**真终端** —— bash prompt，输入 `pwd` / `ls` 回车收到真实输出
+    （pwd 显示的是所选主机会话 cwd）；键盘弹出时 `imePadding` 正常。
+  - `06-screen-tab.png`：屏幕 tab（迁就版本的外跳 Moonlight 卡 + 「当前版本先拉起已安装的 Moonlight App」说明）。
+  - `07-me.png`：我的（外观 / 电脑与连接卡 / 主机只读列表 / 配对新电脑 / 串流与看门狗 / 偏好 / 关于）。
+  - `08-new-thread.png`：新会话（主机 chips 自动换行、项目 cwd 列表、默认选中 open-api）。
+  - `09-chat.png`：对话（新状态图标/顶栏、30 步过程、Markdown、模型 chip、stats 行）。
+  - `10-new-thread-created.png`：**真新会话**：`thread/start` + `turn/start` 成功，对话里用户气泡 + 回复 “OK”、
+    状态「已完成」。这个测试线程之后已 `thread/archive` 归档（不留在列表里）。
 
-### 待真机验证（设备回来后第一件事）
-1. 冷启动不崩；`logcat -b crash` 无 FATAL（2.8 的 thread/list 去重仍在）。
-2. 首页聚合（4 台已保存主机：10.74.53.192 / 10.214.79.9 / 192.168.31.99 / 192.168.31.45）：
-   30s 内能否出来；只有部分主机在线时是否正常；抽屉 host 切换后范围是否正确。
-3. 抽屉 / 顶部标题 / 搜索跳会话展开搜索 / 收起。
-4. 首页等待卡：选项 → 对话草稿；允许一次/拒绝 → 状态变化。
-5. 会话：三种分组、排序、置顶（会创建「置顶」section）、取消置顶、重命名、归档。
-6. 对话：三档审批（看当前等待的 approval 有没有 proposedExecpolicyAmendment）、
-   排队/引导/停止、点改动卡进 Diff。
-7. 电脑：未选主机 → 主机列表 → 选在线 host → 终端能出 prompt → `ls` 回车 → 输出；
-   Ctrl-C；`exit` 后重开；离开页面进程是否被 terminate。
-8. 新会话：项目来自已有 cwd；开始 → 进对话有回复；返回后列表出现。
-9. 我的：外观切换主题、断开/重新连接、看门狗查询、检查更新。
+### 真机过程中发现并修掉的 bug
+1. **新会话主机 chips 溢出**：原先用 `Row`，4 个 chip 超出屏幕，每个 Text 被挤成多行（最高 1160px），
+   把「项目」区顶到屏幕外。→ 改 `FlowRow` + `ChipPill` 单行（maxLines=1）。
+2. **新会话 cwd 竞态**：`cwd` 的 `remember(hostBase)` 初始为 `""`（页面首帧 hostStates 还没到），
+   后来列表来了也不重算 → 「开始」永远禁用。→ `chosenCwd = cwd.ifBlank { cwds.firstOrNull() ?: "" }`，
+   选中/启用/发送都用 chosenCwd。
+3. （UI 顺带）主机没起名时展示 `IP:port` 太长 → `displayName` 改为只显示 host（IP）；完整 base 仍在连接卡里。
 
----
+### 已知问题 / 没在真机上验到的
+- **多主机首刷慢**：冷启动后 5s 首页仍显示「正在读取会话…」，约 10–13s 才出数据。
+  原因：3 台离线主机连接超时 + 在线主机逐线程拉 turns；4 台是并发但整体仍慢。
+  建议后续：先出当前/上次缓存、缩短离线探测超时、`all` 下只拉 thread/list 不逐线程拉。
+- 真机**没有**触发到的路径：三档审批（当前没挂起审批）、排队/引导/停止（没在 running 的会话上发消息）、
+  Diff 全屏（没找到带 fileChange 的会话）、会话置顶/重命名/归档的 UI（协议已按 schema 实现，置顶在真机会创建「置顶」section）。
+- 长时间终端（>24h 的 command/exec timeout 设置）、终端切 tab 离开时 terminate 的确认 —— 代码已写，未逐项验证。
+- 系统返回在首页/会话直接退到桌面（正常）；抽屉/对话/新会话/Diff 的返回已处理。
 
 ## 5. 下一步（按优先级）
 

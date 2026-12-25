@@ -7,7 +7,9 @@ import org.json.JSONObject
 
 data class Server(val base: String, val token: String, val name: String = "") {
     val displayName: String get() = name.ifBlank {
-        base.removePrefix("ws://").removePrefix("wss://").removePrefix("http://").removePrefix("https://").trimEnd('/')
+        // 没有起名时用主机名（不带端口），短一点；完整 base 仍在「我的 → 电脑与连接」里显示
+        runCatching { Uri.parse(base).host }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: base.removePrefix("ws://").removePrefix("wss://").removePrefix("http://").removePrefix("https://").trimEnd('/')
     }
     val host: String get() = Uri.parse(base).host ?: base
 }

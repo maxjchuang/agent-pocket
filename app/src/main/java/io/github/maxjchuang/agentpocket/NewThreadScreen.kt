@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewThreadScreen(app: AppState) {
     val scope = rememberCoroutineScope()
@@ -56,6 +59,8 @@ fun NewThreadScreen(app: AppState) {
     val server = servers.firstOrNull { it.base == hostBase }
     val cwds = app.hostStates[hostBase]?.sessions?.mapNotNull { it.cwd?.takeIf { c -> c.isNotBlank() } }?.distinct().orEmpty()
     var cwd by remember(hostBase) { mutableStateOf(cwds.firstOrNull() ?: "") }
+    // hostStates 可能比这个页面晚到：cwd 初始为空时自动跟随当前 cwds 的第一项
+    val chosenCwd = cwd.ifBlank { cwds.firstOrNull() ?: "" }
     var manualCwd by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -80,7 +85,11 @@ fun NewThreadScreen(app: AppState) {
 
             Spacer(Modifier.height(14.dp))
             Text("在哪台电脑", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 servers.forEach { s ->
                     val on = app.hostOnline[s.base] == true
                     ChipPill(
@@ -114,7 +123,7 @@ fun NewThreadScreen(app: AppState) {
                 Column(Modifier.padding(top = 8.dp)) {
                     cwds.forEach { c ->
                         val name = c.trimEnd('/').substringAfterLast('/').ifBlank { c }
-                        val selected = cwd == c
+                        val selected = chosenCwd == c
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -153,7 +162,7 @@ fun NewThreadScreen(app: AppState) {
             Button(
                 onClick = {
                     val s = server ?: return@Button
-                    val c = if (cwds.isEmpty()) manualCwd.trim() else cwd
+                    val c = if (cwds.isEmpty()) manualCwd.trim() else chosenCwd
                     if (text.trim().isEmpty() || c.isBlank() || busy) return@Button
                     busy = true
                     error = null
@@ -171,7 +180,7 @@ fun NewThreadScreen(app: AppState) {
                         }
                     }
                 },
-                enabled = !busy && text.trim().isNotEmpty() && (if (cwds.isEmpty()) manualCwd.isNotBlank() else cwd.isNotBlank()),
+                enabled = !busy && text.trim().isNotEmpty() && (if (cwds.isEmpty()) manualCwd.isNotBlank() else chosenCwd.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(999.dp),
             ) { Text(if (busy) "正在创建…" else "开始 →", fontWeight = FontWeight.SemiBold) }

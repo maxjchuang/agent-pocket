@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,7 +107,7 @@ fun ChipPill(
         .background(bg)
         .then(if (onClick != null) Modifier.clickable(enabled = enabled) { onClick() } else Modifier)
         .padding(horizontal = 12.dp, vertical = 7.dp)
-    Text(text, color = if (enabled) fg else fg.copy(alpha = 0.4f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = base)
+    Text(text, color = if (enabled) fg else fg.copy(alpha = 0.4f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = base)
 }
 
 /** 分段控件（轨道 + 选中块）。 */
