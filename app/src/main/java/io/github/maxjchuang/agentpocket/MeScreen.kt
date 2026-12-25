@@ -483,7 +483,7 @@ private fun LockImageCard(app: AppState) {
             )
         }
         Text(
-            "进入串流后宿主机的主屏会显示这张图片（类似锁屏）；在手机上验证指纹后解锁，就能看到桌面。默认是深色时钟画面。",
+            "进入串流后宿主机的主屏会显示这张图片（类似锁屏），手机上的串流不受影响；在手机上验证指纹可移除宿主机遮罩。默认是深色时钟画面。",
             fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(top = 4.dp),
         )

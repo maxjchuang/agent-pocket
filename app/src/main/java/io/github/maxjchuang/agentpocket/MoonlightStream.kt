@@ -197,7 +197,10 @@ object MoonlightStream {
         c.start(NoopAudio(), dec, object : NvConnectionListener {
             override fun stageStarting(stage: String) {}
             override fun stageComplete(stage: String) {}
-            override fun stageFailed(stage: String, portFlags: Int, errorCode: Int) { post { error = "$stage 失败（$errorCode）"; state = "error" } }
+            override fun stageFailed(stage: String, portFlags: Int, errorCode: Int) {
+                post { error = "$stage 失败（$errorCode）"; state = "error" }
+                guardServer?.let { gs -> scope.launch { HostGuard.restore(gs) } }
+            }
             override fun connectionStarted() { post { state = "live" } }
             override fun connectionTerminated(errorCode: Int) {
                 post {

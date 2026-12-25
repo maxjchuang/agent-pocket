@@ -7,6 +7,7 @@ import android.os.CancellationSignal
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.view.SurfaceHolder
+import android.view.WindowManager
 import android.view.SurfaceView
 import android.content.Intent
 import android.net.Uri
@@ -457,6 +458,11 @@ private fun ScreenPane(app: AppState, server: Server) {
             runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             runCatching { MoonlightStream.exitFullscreenSurface() }
         }
+    }
+    DisposableEffect(state) {
+        val w = activity?.window
+        if (state == "preparing" || state == "connecting" || state == "live") w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(server.base) { runCatching { HostGuard.sync(server) } }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }

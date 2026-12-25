@@ -30,8 +30,9 @@ for screen in NSScreen.screens {
     win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     win.sharingType = .none
     win.ignoresMouseEvents = true
-    win.titleVisibility = .hidden
-    win.titlebarAppearsTransparent = true
+    // Sunshine 的 macOS ScreenCaptureKit 采集器会按标题 + 空 bundle id 排除系统隐私指示器窗口；
+    // 用同样的特征让锁屏遮罩不进入手机串流（本程序是裸可执行文件，bundle id 为空）。
+    win.title = "StatusIndicator"
 
     let content = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
     win.contentView = content
