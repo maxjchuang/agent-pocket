@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,18 +82,18 @@ fun ComputerScreen(app: AppState, onOpenDrawer: () -> Unit) {
         val online = app.hostOnline[s.base] == true
 
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) StateColors.online else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)))
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 "${s.displayName} · ${if (online) "在线" else "离线"}",
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            Text("在左侧抽屉切换主机", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+            Text("在左侧抽屉切换主机", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
         }
 
         if (!online) {
@@ -95,11 +101,11 @@ fun ComputerScreen(app: AppState, onOpenDrawer: () -> Unit) {
             return@Column
         }
 
-        ModeSegment(
+        CTabs(
             options = listOf("term" to "终端", "screen" to "屏幕"),
             selected = app.compTab,
             onSelect = { app.compTab = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp),
         )
 
         if (app.compTab == "term") TerminalPane(app, s) else ScreenPane(app, s)
@@ -202,15 +208,15 @@ private fun TerminalPane(app: AppState, server: Server) {
         write(cmd + "\n")
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF0C0E11))
                 .verticalScroll(scroll)
-                .padding(horizontal = 11.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
         ) {
             val text = when {
                 err != null -> out + "\n[连接失败] $err"
@@ -221,15 +227,16 @@ private fun TerminalPane(app: AppState, server: Server) {
             Text(
                 text,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 18.sp,
+                fontSize = 11.2.sp,
+                lineHeight = 19.sp,
                 color = Color(0xFFE6E8EB),
             )
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(top = 7.dp),
+            Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 8.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             MiniKey("Ctrl-C") { write("\u0003") }
             MiniKey("Tab") { write("\t") }
@@ -243,29 +250,48 @@ private fun TerminalPane(app: AppState, server: Server) {
             }
         }
 
+        val canSend = input.isNotEmpty() && exitCode == null && err == null
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("输入命令，回车执行", fontSize = 13.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendEnter() }),
-                enabled = exitCode == null && err == null,
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { sendEnter() },
-                enabled = input.isNotEmpty() && exitCode == null && err == null,
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            ) { Text("执行", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            Text("$", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.weight(1f)) {
+                if (input.isEmpty()) {
+                    Text("输入命令，回车执行", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+                }
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    singleLine = true,
+                    enabled = exitCode == null && err == null,
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { sendEnter() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(MaterialTheme.colorScheme.onSurface)
+                    .clickable(enabled = canSend) { sendEnter() }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+            ) {
+                Text("执行", fontSize = 11.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface)
+            }
         }
         if (exitCode != null) {
             Text("终端已退出（exit code $exitCode）", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
@@ -281,7 +307,7 @@ private fun MiniKey(label: String, onClick: () -> Unit) {
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
     ) {
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
     }
 }
 
@@ -290,55 +316,53 @@ private fun MiniKey(label: String, onClick: () -> Unit) {
 @Composable
 private fun ScreenPane(app: AppState, server: Server) {
     val context = LocalContext.current
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .drawBehind {
+                    drawRoundRect(
+                        color = borderColor,
+                        cornerRadius = CornerRadius(16.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
+                    )
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(Icons.Outlined.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
-                Text("Moonlight 串流", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 8.dp))
+            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp)) }
+                Text("Moonlight 串流", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp))
                 Text(
                     "直接在这里查看并控制 ${server.displayName} 的屏幕",
                     fontSize = 12.5.sp,
+                    lineHeight = 20.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                 )
-                Text("Sunshine · ${server.host}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
-                Button(
-                    onClick = { openMoonlight(context) },
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.padding(top = 14.dp),
-                ) { Text("开始串流", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 Text(
-                    "当前版本先拉起已安装的 Moonlight App；内嵌串流 + 触控板/横屏全屏在接入中。",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(top = 10.dp),
+                    "Sunshine · ${server.host} · 1920×1080",
+                    fontSize = 12.5.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Box(
+                    Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+                        .clickable { openMoonlight(context) }.padding(horizontal = 13.dp, vertical = 7.dp),
+                ) { Text("开始串流", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Moonlight / Sunshine", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(
-            "Sunshine 管理页：https://${server.host}:47990",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 16.dp).fillMaxWidth(),
-        )
     }
 }
 

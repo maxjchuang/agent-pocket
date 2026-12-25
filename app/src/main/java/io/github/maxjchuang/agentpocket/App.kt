@@ -30,6 +30,11 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -61,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -569,7 +575,7 @@ private fun MainScaffold(app: AppState) {
                     0 -> HomeScreen(app, openDrawer)
                     1 -> SessionsScreen(app, openDrawer)
                     2 -> ComputerScreen(app, openDrawer)
-                    else -> MeScreen(app, openDrawer)
+                    else -> MeScreen(app)
                 }
             }
         }
@@ -589,27 +595,27 @@ private fun DrawerContent(app: AppState, onClose: () -> Unit) {
         modifier = Modifier.fillMaxHeight().width(300.dp),
         color = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 26.dp, bottom = 18.dp)) {
+        Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 76.dp, bottom = 18.dp)) {
             Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.onSurface),
+                    Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface),
                     contentAlignment = Alignment.Center,
-                ) { Text("AP", color = MaterialTheme.colorScheme.surface, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.width(10.dp))
+                ) { Text("AP", color = MaterialTheme.colorScheme.surface, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp) }
+                Spacer(Modifier.width(11.dp))
                 Column {
                     Text("Agent Pocket", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("本地直连 · $onlineCount 台电脑在线", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("本地直连 · $onlineCount 台电脑在线", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Text("主机", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            DrawerSectionLabel("主机")
 
             DrawerHostRow(
                 selected = app.hostScope == "all",
                 title = "全部主机",
                 online = null,
                 onClick = { app.chooseHostScope("all"); app.showToast("全部主机"); onClose() },
-                showGrid = true,
+                leadingIcon = Icons.Rounded.GridView,
             )
             servers.forEach { s ->
                 val on = app.hostOnline[s.base]
@@ -622,17 +628,16 @@ private fun DrawerContent(app: AppState, onClose: () -> Unit) {
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("其他", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-            DrawerActionRow("设置") { app.tab = 3; onClose() }
-            DrawerActionRow("外观", trailing = if (dark) "深色 ›" else "浅色 ›") {
+            DrawerSectionLabel("其他")
+            DrawerActionRow("设置", icon = Icons.Rounded.Settings) { app.tab = 3; onClose() }
+            DrawerActionRow("外观", trailing = if (dark) "深色 ›" else "浅色 ›", icon = Icons.Rounded.DarkMode) {
                 app.setTheme(if (dark) "light" else "dark")
             }
-            DrawerActionRow("帮助与反馈", trailing = "›") {
+            DrawerActionRow("帮助与反馈", trailing = "›", icon = Icons.Rounded.HelpOutline) {
                 app.showToast("帮助与反馈：github.com/maxjchuang/agent-pocket/issues")
                 onClose()
             }
-            DrawerActionRow("关于 Agent Pocket", trailing = "›") { app.tab = 3; onClose() }
+            DrawerActionRow("关于 Agent Pocket", trailing = "›", icon = Icons.Rounded.Info) { app.tab = 3; onClose() }
 
             Spacer(Modifier.height(22.dp))
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -646,53 +651,89 @@ private fun DrawerContent(app: AppState, onClose: () -> Unit) {
 }
 
 @Composable
+private fun DrawerSectionLabel(text: String) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.2.sp,
+        color = MaterialTheme.colorScheme.outline,
+        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
 private fun DrawerHostRow(
     selected: Boolean,
     title: String,
     online: Boolean?,
     onClick: () -> Unit,
     sub: String? = null,
-    showGrid: Boolean = false,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .padding(horizontal = 10.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 11.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (online != null) {
+        if (leadingIcon != null) {
+            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                Icon(leadingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+        } else if (online != null) {
             Box(
-                Modifier.size(8.dp).clip(CircleShape).background(
+                Modifier.size(7.dp).clip(CircleShape).background(
                     if (online) StateColors.online else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                 )
             )
             Spacer(Modifier.width(10.dp))
-        } else {
-            Spacer(Modifier.width(18.dp))
         }
-        Text(title, fontSize = 14.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            fontSize = 14.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (selected) {
             Icon(Icons.Rounded.Check, contentDescription = "当前", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
         } else if (sub != null) {
-            Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun DrawerActionRow(title: String, trailing: String = "›", onClick: () -> Unit) {
+private fun DrawerActionRow(
+    title: String,
+    trailing: String = "›",
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 11.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        if (icon != null) {
+            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(title, fontSize = 14.5.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         Text(trailing, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -703,25 +744,44 @@ private fun DrawerActionRow(title: String, trailing: String = "›", onClick: ()
 @Composable
 private fun AgentSheet(app: AppState) {
     ModalBottomSheet(onDismissRequest = { app.agentSheet = false }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp)) {
-            Text("切换 Agent", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(4.dp))
-            Text("切换后，首页、会话、新建都只属于这个 Agent", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
+            Text("切换 Agent", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp))
+            Text("切换后，首页、会话、新建都只属于这个 Agent", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { app.agentSheet = false }.padding(vertical = 12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { app.agentSheet = false }.padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                    Text("✦", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Codex", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Codex", fontSize = 14.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface)
                     Text("${app.scopeSessions().size} 个会话 · ${app.waitingCount()} 个在等你", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(Icons.Rounded.Check, contentDescription = "当前 Agent", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Check, contentDescription = "当前 Agent", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
             }
-            Spacer(Modifier.height(6.dp))
-            Text("更多 Agent（Claude Code / Gemini CLI）在接入计划中。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            TextButton(onClick = { app.agentSheet = false }) { Text("取消") }
+            listOf("Claude Code" to "即将接入", "Gemini CLI" to "即将接入").forEach { (name, meta) ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                        Text("✦", fontSize = 15.sp, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, fontSize = 14.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                        Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                    }
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { app.agentSheet = false }.padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("取消", fontSize = 14.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface) }
         }
     }
 }

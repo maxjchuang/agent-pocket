@@ -181,3 +181,20 @@
 5. 打磨（对话顶栏 ⋯、每日细节、空态）。
 
 > 设计标准仍在 `prototype.html`（已冻结）；本文件只是「实际做到哪」的记录，不改标准。
+
+---
+
+## 6. 视觉对齐（2026-12-25 晚，v2.9 最终实现）
+
+- 本轮把最终实现的 App 逐屏截图（真机）与 `prototype.html` 的 390×844 手机画面对齐，并排对比见
+  `parity/compare/*.png`；完整报告见 **`visual-parity-v2.9.md`**。
+- 按原型 CSS 逐项修掉了偏差：顶栏 48dp/10padding/17-650；section 20/8；行 15.5/12.5/12 + 9dp 行高；
+  FAB 48；等待卡的精确琥珀色；会话工具栏「分组」+ 13sp 下划线；分组头 15/700；
+  抽屉顶部 76dp + 38dp logo + icons；对话居中头/34dp 发送圆/24 圆角输入/BasicTextField/
+  `›` 过程块/34dp 图标文件卡/14.5 markdown；电脑 CTabs + 自定义 mono 输入条 + 52dp 图标虚线 idle 卡；
+  我的按 renderMe 全重排（外观反白、主机行 pill、Sunshine 端口探测等）；新会话 flabel/带点 host chips/
+  文件夹项目行/固定底部开始按钮；Agent sheet 图标行 + 全宽取消 + 灰色即将接入。
+- 对齐后截图（最终构建，真机）在 `parity/device/`；`implementation-shots/` 是更早一轮的实机记录。
+- 仍不是 100%：系统状态栏/20:9 vs 19.5:9、真实数据不同、屏幕 live / 计划模式 / 多 Agent 没做、
+  waiting/approval/running/diff 因没有真实数据没截到 —— 详见 `visual-parity-v2.9.md` §3。
+

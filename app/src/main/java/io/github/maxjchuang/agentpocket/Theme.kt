@@ -92,6 +92,9 @@ object StateColors {
     val failed: Color @Composable get() = if (LocalAppDark.current) Color(0xFFFF6B61) else Color(0xFFD92D20)
     val stopped: Color @Composable get() = if (LocalAppDark.current) Color(0xFF8E9098) else Color(0xFF9A9CA3)
     val online: Color @Composable get() = Color(0xFF00B73E)
+    val waitingBg: Color @Composable get() = if (LocalAppDark.current) Color(0xFF33260F) else Color(0xFFFFF3DD)
+    val waitingLine: Color @Composable get() = if (LocalAppDark.current) Color(0xFF5A4320) else Color(0xFFF0D6A6)
+    val greenBg: Color @Composable get() = if (LocalAppDark.current) Color(0xFF12281C) else Color(0xFFE7F5EC)
 
     @Composable
     fun of(state: String): Color = when (state) {

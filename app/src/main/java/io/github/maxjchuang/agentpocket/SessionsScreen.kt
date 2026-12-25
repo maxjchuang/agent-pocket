@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -123,32 +124,44 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
         }
         item(key = "s-tabs") {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("time" to "时间", "project" to "项目", "workspace" to "工作区").forEach { (key, label) ->
-                    Column(
-                        Modifier.padding(end = 16.dp).clickable { app.chooseGroup(key) }.padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 14.sp,
-                            fontWeight = if (app.group == key) FontWeight.Bold else FontWeight.Medium,
-                            color = if (app.group == key) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Box(
-                            Modifier.padding(top = 3.dp).width(18.dp).height(2.dp).clip(RoundedCornerShape(2.dp))
-                                .background(if (app.group == key) MaterialTheme.colorScheme.onSurface else Color.Transparent)
-                        )
+                Text(
+                    "分组",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.outline,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(end = 10.dp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    listOf("time" to "时间", "project" to "项目", "workspace" to "工作区").forEach { (key, label) ->
+                        Column(
+                            Modifier.width(IntrinsicSize.Max).clickable { app.chooseGroup(key) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (app.group == key) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (app.group == key) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                            )
+                            Box(
+                                Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+                                    .background(if (app.group == key) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (app.sort == "old") "最早 ↑" else "最新 ↓",
                     fontSize = 12.5.sp,
+                    fontWeight = FontWeight(650),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { app.toggleSort() }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { app.toggleSort() }.padding(vertical = 5.dp),
                 )
             }
         }
@@ -157,7 +170,7 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
                 "${filtered.size} 个会话 · ${filtered.count { it.item.state == "waiting" }} 个在等你",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 4.dp),
             )
         }
         if (app.error != null) {
@@ -210,7 +223,7 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
 @Composable
 private fun GroupHeader(title: String, count: Int, online: Boolean? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 3.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (online != null) {
@@ -223,14 +236,14 @@ private fun GroupHeader(title: String, count: Int, online: Boolean? = null) {
         }
         Text(
             title,
-            fontSize = 12.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(count.toString(), fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(count.toString(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -241,7 +254,7 @@ private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMe
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            .padding(start = 18.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StateIcon(s.state)
@@ -249,15 +262,16 @@ private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMe
         Column(Modifier.weight(1f)) {
             Text(
                 s.title,
-                fontSize = 14.5.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
+                lineHeight = 21.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 "${hs.server.displayName} · ${s.project.ifBlank { "—" }}",
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -265,17 +279,17 @@ private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMe
             )
         }
         Text(
-            if (s.state == "running" || s.state == "waiting") formatAge(s.activityAgeSec) else formatAge(s.activityAgeSec),
-            fontSize = 11.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp),
+            formatAge(s.activityAgeSec),
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(start = 4.dp),
         )
-        RoundIconButton(onClick = onMenu, size = 32.dp) {
+        RoundIconButton(onClick = onMenu, size = 30.dp) {
             Icon(
                 Icons.Rounded.MoreHoriz,
                 contentDescription = "会话操作",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(17.dp),
             )
         }
     }

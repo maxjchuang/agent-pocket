@@ -160,7 +160,7 @@ private fun inlineString(
             if (text[i] == '`') {
                 val end = text.indexOf('`', i + 1)
                 if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, background = codeBg, color = color)) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, background = codeBg, color = color)) {
                         append(" " + text.substring(i + 1, end) + " ")
                     }
                     i = end + 1
@@ -221,8 +221,8 @@ fun InlineMarkdown(text: String, style: TextStyle, color: Color = MaterialTheme.
 fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val blocks = parseMarkdown(text)
-    val bodySize = if (compact) 13.sp else 15.sp
-    val lineHeight = if (compact) 20.sp else 24.sp
+    val bodySize = if (compact) 13.sp else 14.5.sp
+    val lineHeight = if (compact) 20.sp else 23.5.sp
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         blocks.forEach { block ->
             when (block) {

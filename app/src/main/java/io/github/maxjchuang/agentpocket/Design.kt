@@ -145,41 +145,45 @@ fun ModeSegment(
     }
 }
 
-/** 顶栏：≡ + 主标题（当前 Agent）+ 可选搜索。 */
+/** 顶栏：≡ + 主标题（当前 Agent）+ 可选搜索。与原型 .topbar（高 48、padding 2 10）对齐。 */
 @Composable
 fun AppTopBar(
     title: String,
-    onMenu: () -> Unit,
+    onMenu: (() -> Unit)? = null,
     onTitle: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundIconButton(onClick = onMenu) {
-            Icon(
-                Icons.Outlined.Menu,
-                contentDescription = "打开抽屉",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp),
-            )
+        if (onMenu != null) {
+            RoundIconButton(onClick = onMenu) {
+                Icon(
+                    Icons.Outlined.Menu,
+                    contentDescription = "打开抽屉",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+        } else {
+            Spacer(Modifier.width(40.dp))
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .then(if (onTitle != null) Modifier.clickable { onTitle() } else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 if (onTitle != null) {
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "切换 Agent",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -193,11 +197,39 @@ fun AppTopBar(
                     Icons.Outlined.Search,
                     contentDescription = "搜索",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         } else {
             Spacer(Modifier.width(40.dp))
+        }
+    }
+}
+
+/** 电脑页的「终端 / 屏幕」分段（原型 .ctabs：圆角 14 轨道 + 圆角 11 选中块）。 */
+@Composable
+fun CTabs(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (key, label) ->
+            val on = key == selected
+            Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = if (on) MaterialTheme.colorScheme.surface else Color.Transparent,
+                shadowElevation = if (on) 1.dp else 0.dp,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(Modifier.clickable { onSelect(key) }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        label,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight(650),
+                        color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

@@ -25,6 +25,10 @@
   验收标准、后端依赖与风险。
 - **[implementation-status-v2.9.md](implementation-status-v2.9.md)** — 实际落地到哪了、真机验证结果、
   已知差距与下一步。
+- **[visual-parity-v2.9.md](visual-parity-v2.9.md)** — 真机 vs 原型逐屏视觉对齐报告（12 组并排对比、
+  修掉的偏差、仍无法 100% 的原因）。
+- **[parity/](parity/)** — 视觉对齐素材：`proto/`（原型 390×844）、`device/`（真机缩到 390 宽）、
+  `compare/`（左原型右真机并排图）。
 - **[implementation-shots/](implementation-shots/)** — v2.9 真机（Xiaomi 13）截图：首页 / 会话 / 抽屉 /
   终端（真实 PTY）/ 屏幕 tab / 我的 / 新会话 / 对话 / 新建成功。
 

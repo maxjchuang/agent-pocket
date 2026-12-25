@@ -22,11 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,10 +43,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.InetSocketAddress
+import java.net.Socket
+
+/* v2.9 我的：严格按 prototype renderMe() 的段落顺序与卡片规格重排。 */
 
 @Composable
-fun MeScreen(app: AppState, onOpenDrawer: () -> Unit) {
+fun MeScreen(app: AppState) {
     var adding by remember { mutableStateOf(false) }
     if (adding) {
         ConnectScreen(app, onCancel = { adding = false })
@@ -60,212 +63,261 @@ fun MeScreen(app: AppState, onOpenDrawer: () -> Unit) {
     val servers = app.store.servers()
     val current = app.server
     val dark = LocalAppDark.current
+    var sunshineOnline by remember { mutableStateOf<Boolean?>(null) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 30.dp),
-    ) {
-        AppTopBar(title = "我的", onMenu = onOpenDrawer)
+    LaunchedEffect(current?.base) {
+        val host = current?.host ?: return@LaunchedEffect
+        sunshineOnline = withContext(Dispatchers.IO) {
+            try {
+                Socket().use { it.connect(InetSocketAddress(host, 47990), 700); true }
+            } catch (_: Exception) { false }
+        }
+    }
 
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            /* ---- 外观 ---- */
-            SectionHeader("外观")
-            ModeSegment(
-                options = listOf("light" to "浅色", "dark" to "深色"),
-                selected = if (dark) "dark" else "light",
-                onSelect = { app.setTheme(it) },
-                modifier = Modifier.width(210.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // 我的：原型是纯居中标题（左右各一个 w40 占位，没有 ≡）
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(40.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text("我的", fontSize = 17.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface)
+            }
+            Spacer(Modifier.width(40.dp))
+        }
+
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 26.dp)) {
+            /* ---------------- 外观 ---------------- */
+            Text(
+                "外观", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 0.4.sp, modifier = Modifier.padding(start = 2.dp, top = 2.dp).padding(bottom = 8.dp),
             )
-
-            /* ---- 电脑与连接 ---- */
-            Spacer(Modifier.height(8.dp))
-            SectionHeader("电脑与连接")
-            if (current != null) {
-                val online = app.hostOnline[current.base] == true && app.error == null
-                val dot = if (online) StateColors.online else MaterialTheme.colorScheme.outline
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-                            Spacer(Modifier.width(7.dp))
-                            Text(current.displayName, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Surface(shape = RoundedCornerShape(50), color = (if (online) StateColors.done else StateColors.failed).copy(alpha = 0.12f)) {
-                                Text(
-                                    if (online) "已连接" else "未连接",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (online) StateColors.done else StateColors.failed,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
-                        Text(current.base, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf("light" to "浅色", "dark" to "深色").forEach { (key, label) ->
+                    val on = (key == "dark") == dark
+                    Box(
+                        Modifier.clip(RoundedCornerShape(9.dp))
+                            .background(if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                            .clickable { app.setTheme(key) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
                         Text(
-                            when {
-                                online -> "Codex app-server · 刚刚同步"
-                                app.paused -> "已断开 · 点「重新连接」恢复"
-                                app.error != null -> "连接失败：${app.error}"
-                                else -> "未连接"
-                            },
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            label, fontSize = 13.sp, fontWeight = FontWeight(650),
+                            color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { app.disconnect() },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp),
-                            ) { Text("断开", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                            Button(
-                                onClick = {
-                                    app.reconnect()
-                                    scope.launch { app.refreshState() }
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp),
-                            ) { Text("重新连接", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+
+            /* ---------------- 电脑与连接 ---------------- */
+            MeSection("电脑与连接")
+            if (current != null) {
+                val online = app.hostOnline[current.base] == true && app.error == null && !app.paused
+                MeCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) StateColors.online else MaterialTheme.colorScheme.outline))
+                        Spacer(Modifier.width(7.dp))
+                        Text(current.displayName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        MePill(if (online) "已连接" else "未连接", green = online)
+                    }
+                    Text(current.base, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when {
+                            online -> "Codex app-server · 刚刚同步"
+                            app.paused -> "已断开 · 点「重新连接」恢复"
+                            app.error != null -> "连接失败：${app.error}"
+                            else -> "未连接"
+                        },
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MeGhostButton("断开") { app.disconnect() }
+                        MeSolidButton("重新连接") {
+                            app.reconnect()
+                            scope.launch { app.refreshState() }
                         }
                     }
                 }
             }
 
-            /* 主机状态（只读，切换在抽屉） */
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    servers.forEach { s ->
-                        val online = app.hostOnline[s.base] == true
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(if (online) StateColors.online else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)))
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(s.displayName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (online) "在线" else "离线", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+            /* 主机列表：纯状态，不能切（切换在抽屉） */
+            servers.forEach { s ->
+                val on = app.hostOnline[s.base] == true
+                val count = app.hostStates[s.base]?.sessions?.size ?: 0
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (on) StateColors.online else MaterialTheme.colorScheme.outline))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.displayName, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${if (on) "在线" else "离线"} · $count 个会话", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    MePill(if (on) "在线" else "离线", green = on)
                 }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().clickable { adding = true }.padding(horizontal = 2.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("＋ 配对新电脑", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Text("›", fontSize = 15.sp, color = MaterialTheme.colorScheme.outline)
             }
             Text(
                 "要切换连哪台电脑，请在左侧抽屉的「主机」里选。",
-                fontSize = 11.5.sp,
+                fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Text(
-                "＋ 配对新电脑",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { adding = true }
-                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
             )
 
-            /* ---- 串流与看门狗 ---- */
-            Spacer(Modifier.height(8.dp))
-            SectionHeader("串流与看门狗")
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Moonlight / Sunshine", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                        Text("Sunshine", fontSize = 11.sp, color = StateColors.done)
-                    }
-                    Text(
-                        "在「电脑 → 屏幕」里使用；电脑端是 Sunshine（端口 47990）。",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
+            /* ---------------- 串流与看门狗 ---------------- */
+            MeSection("串流与看门狗")
+            MeCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Moonlight / Sunshine", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    MePill(
+                        when (sunshineOnline) { true -> "Sunshine 在线"; false -> "Sunshine 离线"; null -> "检测中…" },
+                        green = sunshineOnline == true,
+                        gray = sunshineOnline != true,
                     )
-                    OutlinedButton(
-                        onClick = {
-                            val host = current?.host ?: ""
-                            if (host.isNotBlank()) {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$host:47990")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "打不开浏览器：${e.message}", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.padding(top = 8.dp).height(34.dp),
-                    ) { Text("在浏览器打开 Sunshine", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                 }
+                Text(
+                    "${current?.host ?: "—"}:47990 · 在「电脑 → 屏幕」tab 里使用",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            WatchdogCard(app)
+            MeWatchdogCard(app)
 
-            /* ---- 偏好 ---- */
-            Spacer(Modifier.height(8.dp))
-            SectionHeader("偏好")
-            PreferenceRow("通知", "等待回答 / 批准时提醒（即将支持）")
-            PreferenceRow("审批默认", "跟随 app-server 的 approvalPolicy")
-            PreferenceRow("模型", "在对话输入框上方选择")
+            /* ---------------- 偏好 ---------------- */
+            MeSection("偏好")
+            MeCard(paddingH = 14.dp, paddingV = 0.dp) {
+                MeSetRow("通知", "等你 / 完成时提醒")
+                MeSetRow("审批默认", "跟随 app-server 策略")
+                MeSetRow("模型", "在对话输入框选择", last = true)
+            }
 
-            /* ---- 关于 ---- */
-            Spacer(Modifier.height(8.dp))
-            SectionHeader("关于")
-            Text(
-                "Agent Pocket ${Updater.currentVersion(context)} · 原生 Android 版\n数据直连电脑上的 codex app-server（WebSocket）。",
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { scope.launch { app.checkUpdate(manual = true) } },
-                    enabled = !app.updateChecking,
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp),
-                ) { Text(if (app.updateChecking) "正在检查…" else "检查更新", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            /* ---------------- 关于 ---------------- */
+            MeSection("关于")
+            MeCard {
+                MeCRow("Agent Pocket", Updater.currentVersion(context))
+                Box(Modifier.fillMaxWidth().clickable { scope.launch { app.checkUpdate(manual = true) } }.padding(vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("检查更新", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Text(
+                            when {
+                                app.updateChecking -> "正在检查…"
+                                app.update != null -> app.update!!.tag
+                                app.updateMessage != null -> app.updateMessage!!
+                                else -> "点击检查 ›"
+                            },
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                app.updateError?.let {
+                    Text("检查更新失败：$it", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
+                }
                 if (app.update != null) {
-                    TextButton(onClick = { app.updateDialog = true }) { Text("发现新版本 ${app.update!!.tag}") }
+                    Text("发现新版本 ${app.update!!.tag} · 点一下打开更新对话框", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { app.updateDialog = true }.padding(bottom = 8.dp))
                 }
-            }
-            app.updateMessage?.let {
-                Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            app.updateError?.let {
-                Text("检查更新失败：$it", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error)
+                Text(
+                    "原生 Android 版 · 数据直连电脑上的 codex app-server（WebSocket）",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
             }
         }
     }
 }
 
+/* ---------- 小部件：严格按原型的 .sec / .card / .pill / .setrow / .c-row ---------- */
+
 @Composable
-private fun PreferenceRow(title: String, sub: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-        Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun MeSection(title: String) {
+    Text(
+        title,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 20.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun MeCard(paddingH: androidx.compose.ui.unit.Dp = 14.dp, paddingV: androidx.compose.ui.unit.Dp = 13.dp, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .padding(horizontal = paddingH, vertical = paddingV),
+    ) { content() }
+}
+
+@Composable
+private fun MePill(text: String, green: Boolean = true, gray: Boolean = false) {
+    val bg = if (green) StateColors.greenBg else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (green) StateColors.done else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
     }
 }
 
-/** devbox 地址看门狗：Mac 报 IP，手机来查/改。（v2.9 从电脑页搬到 我的） */
 @Composable
-private fun WatchdogCard(app: AppState) {
+private fun MeGhostButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 7.dp),
+    ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface) }
+}
+
+@Composable
+private fun MeSolidButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+            .clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 7.dp),
+    ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+}
+
+@Composable
+private fun MeSetRow(title: String, value: String, last: Boolean = false) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Text(value, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+    }
+}
+
+@Composable
+private fun MeCRow(title: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** devbox 地址看门狗（保持原功能；外壳按 .card + .c-head / .c-sub 规格）。 */
+@Composable
+private fun MeWatchdogCard(app: AppState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var lookup by remember { mutableStateOf<WatchdogRecord?>(null) }
@@ -279,57 +331,58 @@ private fun WatchdogCard(app: AppState) {
         message = null
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("看门狗", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                Text("devbox", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text("Mac 每分钟把当前内网 IP 报给 devbox。连不上 Mac 时 App 会自动查最新地址；也可以在这里手动查 / 改。", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            Text(app.watchdogUrl, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    if (busy) return@OutlinedButton
-                    busy = true
-                    message = null
-                    scope.launch {
-                        try {
-                            val rec = Api.watchdogLookup(app.watchdogUrl, app.server?.token ?: "")
-                            lookup = rec
-                            val changed = app.applyWatchdog(rec)
-                            message = if (changed) "已按看门狗切到 ${rec.ip}" else "Mac 现在在 ${rec.ip}（已是当前地址）"
-                        } catch (e: Exception) {
-                            message = "查询失败：${e.message}"
-                        } finally {
-                            busy = false
-                        }
+    MeCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("看门狗", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            MePill(
+                when { lookup != null -> "正常"; else -> "devbox" },
+                green = lookup != null,
+                gray = lookup == null,
+            )
+        }
+        Text(
+            listOfNotNull(app.watchdogUrl, lookup?.let { "${it.ip} · ${formatAge(it.ageSec)}上报" }).joinToString(" · "),
+            fontSize = 12.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MeGhostButton("查询 Mac 地址") {
+                if (busy) return@MeGhostButton
+                busy = true
+                message = null
+                scope.launch {
+                    try {
+                        val rec = Api.watchdogLookup(app.watchdogUrl, app.server?.token ?: "")
+                        lookup = rec
+                        val changed = app.applyWatchdog(rec)
+                        message = if (changed) "已按看门狗切到 ${rec.ip}" else "Mac 现在在 ${rec.ip}（已是当前地址）"
+                    } catch (e: Exception) {
+                        message = "查询失败：${e.message}"
+                    } finally {
+                        busy = false
                     }
-                }, enabled = !busy, shape = RoundedCornerShape(999.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 3.dp), modifier = Modifier.height(32.dp)) { Text("查询 Mac 地址", fontSize = 12.sp) }
-                OutlinedButton(onClick = { editIp = true }, enabled = !busy, shape = RoundedCornerShape(999.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 3.dp), modifier = Modifier.height(32.dp)) { Text("更新 IP…", fontSize = 12.sp) }
-                TextButton(onClick = { editUrl = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp)) { Text("改地址", fontSize = 12.sp) }
-            }
-            lookup?.let { r ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${r.ip} · ${formatAge(r.ageSec)}上报" + (if (r.source == "phone") " · 手机改的" else " · Mac 报的"),
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = {
-                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Mac IP", r.ip))
-                        Toast.makeText(context, "已复制 ${r.ip}", Toast.LENGTH_SHORT).show()
-                    }) { Text("复制 IP", fontSize = 12.sp) }
                 }
             }
-            message?.let { Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Spacer(Modifier.width(6.dp))
+            MeGhostButton("更新 IP…") { editIp = true }
+            Spacer(Modifier.width(2.dp))
+            Text("改地址", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { editUrl = true }.padding(horizontal = 8.dp, vertical = 6.dp))
         }
+        lookup?.let { r ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${r.ip} · ${if (r.source == "phone") "手机改的" else "Mac 报的"}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Mac IP", r.ip))
+                    Toast.makeText(context, "已复制 ${r.ip}", Toast.LENGTH_SHORT).show()
+                }) { Text("复制 IP", fontSize = 12.sp) }
+            }
+        }
+        message?.let { Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 
     if (editUrl) {
