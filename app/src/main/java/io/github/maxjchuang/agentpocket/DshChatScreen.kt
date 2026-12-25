@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.rounded.Refresh
@@ -128,6 +129,13 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                             modifier = Modifier.widthIn(max = 240.dp),
                         )
                     }
+                }
+                RoundIconButton(onClick = {
+                    app.tab = 2
+                    app.compTab = "screen"
+                    app.threadId = null
+                }) {
+                    Icon(Icons.Outlined.Computer, contentDescription = "用这个会话操作电脑", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                 }
                 RoundIconButton(onClick = { scope.launch { Dsh.refreshSessions() } }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))

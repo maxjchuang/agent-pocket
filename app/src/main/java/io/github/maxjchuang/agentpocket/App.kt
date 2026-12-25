@@ -183,6 +183,7 @@ class AppState(context: Context) {
     var agentSheet by mutableStateOf(false)
     /** 当前 Agent：codex / dsh（v2.9.1 只支持这两个）。 */
     var agent by mutableStateOf(store.agent())
+    var lastSession by mutableStateOf(store.lastSession())
     var compTab by mutableStateOf("term")   // 电脑页：终端 / 屏幕
     var diff by mutableStateOf<Changes?>(null)   // 对话 → 全屏改动
 
@@ -210,7 +211,10 @@ class AppState(context: Context) {
 
     fun setTheme(mode: String) { themeMode = mode; store.setThemeMode(mode) }
 
-    fun agentTitle(): String = if (agent == "dsh") "DeepSeek Harness" else "Codex"
+    fun agentTitle(): String = agentNameOf(agent)
+    fun agentNameOf(a: String): String = if (a == "dsh") "DeepSeek Harness" else "Codex"
+    /** 电脑页 AI 指令框要发到哪：从会话标题栏「电脑」入口带过来的那个会话（= 最近打开的会话）。 */
+    fun computerTarget(): SessionRef? = lastSession
 
     fun chooseAgent(a: String) {
         if (agent == a) return
@@ -431,6 +435,9 @@ class AppState(context: Context) {
         }
         pendingDraft = draft
         threadId = id
+        val ref = SessionRef(agent, server?.base ?: "", id)
+        lastSession = ref
+        store.setLastSession(ref)
     }
 
     fun newThreadScreen() {

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
@@ -326,6 +327,13 @@ fun ChatScreen(app: AppState, threadId: String) {
                             )
                         }
                     }
+                }
+                RoundIconButton(onClick = {
+                    app.tab = 2
+                    app.compTab = "screen"
+                    app.threadId = null
+                }) {
+                    Icon(Icons.Outlined.Computer, contentDescription = "用这个会话操作电脑", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
                 }
                 RoundIconButton(onClick = { showChatMenu = true }) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))

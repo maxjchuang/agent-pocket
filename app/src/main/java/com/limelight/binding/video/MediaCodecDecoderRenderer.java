@@ -273,6 +273,17 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.renderTarget = renderTarget;
     }
 
+    /** Agent Pocket: 运行时切换解码输出 Surface（全屏 Dialog 用，API 23+ MediaCodec.setOutputSurface）。 */
+    public void switchOutputSurface(android.view.Surface surface) {
+        try {
+            if (videoDecoder != null) {
+                videoDecoder.setOutputSurface(surface);
+            }
+        } catch (Exception e) {
+            LimeLog.severe("switchOutputSurface failed: " + e);
+        }
+    }
+
     public MediaCodecDecoderRenderer(Activity activity, PreferenceConfiguration prefs,
                                      CrashListener crashListener, int consecutiveCrashCount,
                                      boolean meteredData, boolean requestedHdr,

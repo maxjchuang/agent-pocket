@@ -42,6 +42,9 @@ object MoonlightStream {
         private set
     var info by mutableStateOf("")
         private set
+    /** 当前串流的真实宽高比（从 Moonlight 的 width/height 来；默认 16:9）。 */
+    var aspect by mutableStateOf(16f / 9f)
+        private set
     var hostKey: String? = null
         private set
 
@@ -51,6 +54,8 @@ object MoonlightStream {
     private var activity: Activity? = null
     private var attached = false
     private var surfaceHolder: SurfaceHolder? = null
+    private var mainHolder: SurfaceHolder? = null
+    private var fullscreenActive = false
 
     private fun post(block: () -> Unit) = main.post(block)
 
@@ -132,6 +137,7 @@ object MoonlightStream {
             this@MoonlightStream.activity = activity
             attached = false
             info = "${prefs.width}×${prefs.height} · ${prefs.fps} fps"
+            aspect = if (prefs.height > 0) prefs.width.toFloat() / prefs.height.toFloat() else 16f / 9f
             state = "connecting"
             surfaceHolder?.let { attach(it) }
         } catch (e: Exception) {
@@ -157,17 +163,21 @@ object MoonlightStream {
     /** SurfaceView 的 holder 准备好了；把 decoder 的渲染目标接上并开始连接。 */
     fun attach(holder: SurfaceHolder) {
         surfaceHolder = holder
-        if (attached) return
+        mainHolder = holder
+        if (attached) {
+            if (!fullscreenActive) try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {}
+            return
+        }
         val dec = decoder ?: return
         val c = conn ?: return
         attached = true
         dec.setRenderTarget(holder)
         state = "connecting"
         c.start(NoopAudio(), dec, object : NvConnectionListener {
-            override fun stageStarting(stage: String) { post { info = "连接中 · $stage" } }
+            override fun stageStarting(stage: String) {}
             override fun stageComplete(stage: String) {}
             override fun stageFailed(stage: String, portFlags: Int, errorCode: Int) { post { error = "$stage 失败（$errorCode）"; state = "error" } }
-            override fun connectionStarted() { post { state = "live"; info = "已连接" } }
+            override fun connectionStarted() { post { state = "live" } }
             override fun connectionTerminated(errorCode: Int) {
                 post {
                     if (state == "live" || state == "connecting") {
@@ -195,6 +205,16 @@ object MoonlightStream {
         c.sendMouseMove(x.toInt().toShort(), y.toInt().toShort())
     }
 
+    /** 全屏 Dialog 的 Surface 接管渲染；退出时切回主 Surface。 */
+    fun useFullscreenSurface(holder: SurfaceHolder) { fullscreenActive = true; try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {} }
+    fun exitFullscreenSurface() {
+        fullscreenActive = false
+        mainHolder?.let { try { decoder?.switchOutputSurface(it.surface) } catch (_: Exception) {} }
+    }
+
+    /** 键盘：把 UTF-8 文本发到电脑（Moonlight sendUtf8Text）。 */
+    fun typeText(text: String) { if (text.isNotEmpty()) try { conn?.sendUtf8Text(text) } catch (_: Exception) {} }
+
     fun click(left: Boolean = true) {
         val c = conn ?: return
         val btn = if (left) com.limelight.nvstream.input.MouseButtonPacket.BUTTON_LEFT else com.limelight.nvstream.input.MouseButtonPacket.BUTTON_RIGHT
@@ -219,7 +239,7 @@ object MoonlightStream {
 
     fun stop() {
         stopInternal()
-        state = "idle"; error = null; pin = null; hostKey = null; info = ""
+        state = "idle"; error = null; pin = null; hostKey = null; info = ""; aspect = 16f / 9f
     }
 
     private fun stopInternal() {
@@ -227,7 +247,7 @@ object MoonlightStream {
         try { conn?.stop() } catch (_: Exception) {}
         try { decoder?.stop() } catch (_: Exception) {}
         try { decoder?.cleanup() } catch (_: Exception) {}
-        conn = null; decoder = null; activity = null; surfaceHolder = null
+        conn = null; decoder = null; activity = null; surfaceHolder = null; mainHolder = null; fullscreenActive = false
     }
 
     private fun encodeCert(c: X509Certificate): String = Base64.encodeToString(c.encoded, Base64.NO_WRAP)

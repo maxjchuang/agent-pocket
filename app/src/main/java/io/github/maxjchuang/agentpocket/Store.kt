@@ -14,6 +14,12 @@ data class Server(val base: String, val token: String, val name: String = "") {
     val host: String get() = Uri.parse(base).host ?: base
 }
 
+/** 指向某个 Agent 某个主机上的一条会话。 */
+data class SessionRef(val agent: String, val base: String, val sessionId: String)
+
+/** 电脑页 AI 指令框的绑定：mode = current（跟随最近会话）或 bound（设置里指定）。 */
+data class ComputerBind(val mode: String = "current", val agent: String = "", val base: String = "", val sessionId: String = "")
+
 /** 电脑地址 + 口令的本地存储（SharedPreferences，JSON 数组）。 */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("codex_monitor", Context.MODE_PRIVATE)
@@ -130,6 +136,33 @@ class Store(context: Context) {
     /** 会话排序：new / old。 */
     fun sort(): String = prefs.getString("sessions_sort", "new") ?: "new"
     fun setSort(v: String) { prefs.edit().putString("sessions_sort", v).apply() }
+
+    /** 电脑页 AI 指令框的绑定。 */
+    fun computerBind(): ComputerBind {
+        val raw = prefs.getString("computer_bind", null) ?: return ComputerBind()
+        return try {
+            val o = JSONObject(raw)
+            ComputerBind(o.optString("mode", "current"), o.optString("agent", ""), o.optString("base", ""), o.optString("sessionId", ""))
+        } catch (_: Exception) { ComputerBind() }
+    }
+    fun setComputerBind(b: ComputerBind) {
+        prefs.edit().putString("computer_bind", JSONObject()
+            .put("mode", b.mode).put("agent", b.agent).put("base", b.base).put("sessionId", b.sessionId).toString()).apply()
+    }
+
+    /** 最近正在聊的会话（电脑页「跟随当前会话」用）。 */
+    fun lastSession(): SessionRef? {
+        val raw = prefs.getString("last_session", null) ?: return null
+        return try {
+            val o = JSONObject(raw)
+            val id = o.optString("sessionId", "")
+            if (id.isBlank()) null else SessionRef(o.optString("agent", "codex"), o.optString("base", ""), id)
+        } catch (_: Exception) { null }
+    }
+    fun setLastSession(r: SessionRef) {
+        prefs.edit().putString("last_session", JSONObject()
+            .put("agent", r.agent).put("base", r.base).put("sessionId", r.sessionId).toString()).apply()
+    }
 
     /** 外观：system / light / dark。 */
     fun themeMode(): String = prefs.getString("theme_mode", "system") ?: "system"

@@ -1,7 +1,8 @@
 package io.github.maxjchuang.agentpocket
 
-import android.content.Context
 import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.content.Intent
@@ -12,7 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,8 +36,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,6 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
@@ -61,6 +70,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +132,99 @@ fun ComputerScreen(app: AppState, onOpenDrawer: () -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp),
         )
 
-        if (app.compTab == "term") TerminalPane(app, s) else ScreenPane(app, s)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (app.compTab == "term") TerminalPane(app, s) else ScreenPane(app, s)
+        }
+        ComputerAiBar(app)
+    }
+}
+
+/** 电脑页底部：「给宿主机 AI 发指令」输入框。绑定见 我的 → 电脑 AI 指令。 */
+@Composable
+private fun ComputerAiBar(app: AppState) {
+    val scope = rememberCoroutineScope()
+    val target = app.computerTarget()
+    val agentName = target?.let { app.agentNameOf(it.agent) } ?: "AI"
+    val title = when {
+        target == null -> null
+        target.agent == "dsh" -> Dsh.titleFor(target.sessionId)
+        else -> app.hostStates[target.base]?.sessions?.firstOrNull { it.id == target.sessionId }?.title ?: target.sessionId.take(12)
+    }
+    val state = when {
+        target == null -> null
+        target.agent == "dsh" -> Dsh.stateOf(target.sessionId)
+        else -> app.hostStates[target.base]?.sessions?.firstOrNull { it.id == target.sessionId }?.state ?: "done"
+    }
+    var text by remember { mutableStateOf("") }
+    val canSend = text.isNotBlank() && target != null
+
+    fun sendNow() {
+        val t = target ?: return
+        val msg = text.trim()
+        if (msg.isEmpty()) return
+        val srv = app.store.servers().firstOrNull { it.base == t.base } ?: app.server ?: return
+        if (t.agent == "dsh") {
+            if (!Dsh.connected) { app.showToast("DeepSeek Harness 还没连上：先切到该 Agent 再试"); return }
+            if (app.server?.base != srv.base) { app.showToast("先在左侧抽屉切到 ${srv.displayName}"); return }
+            Dsh.send(srv, t.sessionId, msg)
+            text = ""
+            app.showToast("已发给 DeepSeek Harness")
+        } else {
+            scope.launch {
+                try {
+                    AppServerApi.send(srv, t.sessionId, msg, null, null)
+                    text = ""
+                    app.showToast("已发给 Codex")
+                } catch (e: Exception) { app.showToast("发送失败：${e.message}") }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (target != null) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(StateColors.of(state ?: "done")))
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                if (target != null) "AI · $agentName · $title" + when (state) { "running" -> " · 正在跑"; "waiting" -> " · 等你处理"; else -> "" }
+                else "AI 指令 · 先在会话页标题栏点「电脑」入口",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.outline,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (target != null) Text(
+                "查看", fontSize = 11.5.sp, fontWeight = FontWeight(600), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable {
+                    app.chooseAgent(target.agent)
+                    app.openThread(target.sessionId, null, target.base)
+                }.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                if (text.isEmpty()) Text(
+                    if (target != null) "让 $agentName 操作这台电脑…" else "打开会话 → 标题栏点「电脑」→ 回到这里输入指令…",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.outline,
+                )
+                BasicTextField(
+                    value = text, onValueChange = { text = it },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface), maxLines = 4, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier.size(30.dp).clip(CircleShape)
+                    .background(if (canSend) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f))
+                    .clickable(enabled = canSend) { sendNow() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送给 AI", tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(15.dp)) }
+        }
     }
 }
 
@@ -329,12 +437,29 @@ private fun ScreenPane(app: AppState, server: Server) {
     var mode by remember { mutableStateOf("pad") }
     var pairBusy by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var preFullscreenMode by remember { mutableStateOf("pad") }
+    var showKb by remember { mutableStateOf(false) }
     val state = MoonlightStream.state
     val borderColor = MaterialTheme.colorScheme.outlineVariant
 
     DisposableEffect(server.base) {
         onDispose {
             if (MoonlightStream.state == "live" || MoonlightStream.state == "connecting") MoonlightStream.stop()
+            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            runCatching { MoonlightStream.exitFullscreenSurface() }
+        }
+    }
+    LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
+    LaunchedEffect(fullscreen) {
+        if (fullscreen) {
+            preFullscreenMode = mode
+            mode = "direct"
+            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+        } else {
+            mode = preFullscreenMode
+            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            MoonlightStream.exitFullscreenSurface()
         }
     }
 
@@ -385,7 +510,7 @@ private fun ScreenPane(app: AppState, server: Server) {
                 }
             }
             "connecting", "live" -> {
-                Box(Modifier.fillMaxWidth().weight(0.62f).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(MoonlightStream.aspect).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
                     AndroidView(factory = { ctx ->
                         SurfaceView(ctx).apply {
                             holder.addCallback(object : SurfaceHolder.Callback {
@@ -414,7 +539,11 @@ private fun ScreenPane(app: AppState, server: Server) {
                     Spacer(Modifier.width(5.dp))
                     Text("Moonlight · ${server.displayName}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.weight(1f))
-                    Text(MoonlightStream.info.ifBlank { if (state == "live") "已连接" else "连接中" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                    Text(
+                        if (MoonlightStream.info.isNotBlank()) MoonlightStream.info + if (state == "live") " · 延迟 — ms" else ""
+                        else if (state == "live") "已连接" else "连接中",
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.outline,
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(2.dp)) {
@@ -427,27 +556,92 @@ private fun ScreenPane(app: AppState, server: Server) {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("断开", fontSize = 12.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { MoonlightStream.stop() }.padding(horizontal = 8.dp, vertical = 6.dp))
+                    ScreenPill("全屏", onClick = { if (state == "live") fullscreen = true else app.showToast("先开始串流再全屏") })
+                    ScreenPill("键盘", onClick = { showKb = true })
+                    ScreenPill("断开", onClick = { MoonlightStream.stop() }, accent = true)
                 }
                 Box(
-                    Modifier.fillMaxWidth().weight(0.38f).padding(top = 8.dp, bottom = 4.dp).clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp, bottom = 4.dp).clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .drawBehind {
+                            val step = 18.dp.toPx(); val r = 0.9.dp.toPx()
+                            var y = step / 2
+                            while (y < size.height) {
+                                var x = step / 2
+                                while (x < size.width) {
+                                    drawCircle(Color(0xFF9A9CA3).copy(alpha = 0.22f), r, androidx.compose.ui.geometry.Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
+                        }
                         .then(
-                            if (mode == "pad") Modifier
-                                .pointerInput(Unit) { detectTapGestures(onTap = { MoonlightStream.click(true) }, onLongPress = { MoonlightStream.click(false) }) }
-                                .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); MoonlightStream.moveMouse(drag.x, drag.y) } }
-                            else Modifier
+                            if (mode == "pad") Modifier.pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var maxPointers = 1
+                                    var totalMove = 0f
+                                    var prevCentroid: androidx.compose.ui.geometry.Offset? = null
+                                    var scrollAcc = 0f
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val pressed = ev.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) break
+                                        if (pressed.size > maxPointers) maxPointers = pressed.size
+                                        if (pressed.size == 1) {
+                                            val ch = pressed[0]
+                                            val d = ch.position - ch.previousPosition
+                                            if (d.x != 0f || d.y != 0f) {
+                                                totalMove += kotlin.math.hypot(d.x.toDouble(), d.y.toDouble()).toFloat()
+                                                MoonlightStream.moveMouse(d.x * 1.4f, d.y * 1.4f)
+                                                ch.consume()
+                                            }
+                                            prevCentroid = null
+                                        } else {
+                                            val c = androidx.compose.ui.geometry.Offset(
+                                                pressed.map { it.position.x }.average().toFloat(),
+                                                pressed.map { it.position.y }.average().toFloat(),
+                                            )
+                                            prevCentroid?.let { prev ->
+                                                val dy = c.y - prev.y
+                                                totalMove += kotlin.math.abs(dy)
+                                                scrollAcc += dy
+                                                if (kotlin.math.abs(scrollAcc) >= 24f) {
+                                                    MoonlightStream.scroll(scrollAcc)
+                                                    scrollAcc = 0f
+                                                }
+                                            }
+                                            prevCentroid = c
+                                            pressed.forEach { it.consume() }
+                                        }
+                                    }
+                                    val slop = viewConfiguration.touchSlop * 3f
+                                    if (totalMove < slop) {
+                                        if (maxPointers == 1) MoonlightStream.click(true)
+                                        else if (maxPointers == 2) MoonlightStream.click(false)
+                                    }
+                                }
+                            } else Modifier
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        if (mode == "pad") "触控板 · 单指拖动移动光标 · 轻点 = 左键 · 长按 = 右键"
-                        else "直接触控 · 在上方画面上点按 · 长按 = 右键",
-                        fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
+                        Text(
+                            if (mode == "pad") "触控板" else "直接触控",
+                            fontSize = 16.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            if (mode == "pad") "单指拖动移动光标 · 轻点 = 左键"
+                            else "在上方画面上点按 · 长按 = 右键 · 拖动 = 拖动",
+                            fontSize = 12.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
+                        )
+                        if (mode == "pad") Text(
+                            "双指轻点 = 右键 · 双指滑动 = 滚动",
+                            fontSize = 12.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
                 }
             }
             "error" -> {
@@ -521,6 +715,109 @@ private fun ScreenPane(app: AppState, server: Server) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Moonlight / Sunshine", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (fullscreen && state == "live") {
+        MoonlightFullscreen(server = server, onExit = { fullscreen = false }, onKeyboard = { showKb = true })
+    }
+    if (showKb) {
+        var kb by remember { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { showKb = false },
+            title = { Text("发送文字到电脑", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = kb, onValueChange = { kb = it },
+                        placeholder = { Text("输入要发到电脑的文字…", fontSize = 13.sp) },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" } }),
+                    )
+                    Text("发送后可继续输入；按 Enter 提交。", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" }; showKb = false }) { Text("发送并关闭") } },
+            dismissButton = { TextButton(onClick = { showKb = false }) { Text("关闭") } },
+        )
+        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    }
+}
+
+@Composable
+private fun ScreenPill(text: String, onClick: () -> Unit, accent: Boolean = false) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(if (accent) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+    ) {
+        Text(
+            text, fontSize = 12.sp, fontWeight = FontWeight(650),
+            color = if (accent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: () -> Unit) {
+    Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        DisposableEffect(Unit) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                runCatching {
+                    window.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    val c = WindowCompat.getInsetsController(window, view)
+                    c.hide(WindowInsetsCompat.Type.systemBars())
+                    c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+            onDispose { }
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(h: SurfaceHolder) { MoonlightStream.useFullscreenSurface(h) }
+                        override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
+                        override fun surfaceDestroyed(h: SurfaceHolder) {}
+                    })
+                }
+            }, modifier = Modifier.fillMaxSize())
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                detectTapGestures { off -> MoonlightStream.directTap(off.x / size.width, off.y / size.height, size.width, size.height) }
+            })
+            Row(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundIconButton(onClick = onExit) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "退出全屏", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("Moonlight · ${server.displayName}", fontSize = 14.sp, fontWeight = FontWeight(650), color = Color.White)
+                Spacer(Modifier.weight(1f))
+                Text((MoonlightStream.info.ifBlank { "已连接" }) + " · 延迟 — ms", fontSize = 11.sp, color = Color.White.copy(alpha = 0.8f))
+            }
+            Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("横屏全屏 · 直接触控 · 在画面上点按 / 拖动", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+                ScreenPill("键盘", onClick = onKeyboard)
+                Spacer(Modifier.width(8.dp))
+                ScreenPill("退出全屏", onClick = onExit)
+            }
         }
     }
 }
