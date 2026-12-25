@@ -27,6 +27,9 @@
   已知差距与下一步。
 - **[visual-parity-v2.9.md](visual-parity-v2.9.md)** — 真机 vs 原型逐屏视觉对齐报告（12 组并排对比、
   修掉的偏差、仍无法 100% 的原因）。
+- **[feature-alignment-design-v2.9.1.md](feature-alignment-design-v2.9.1.md)** — **功能缺口对齐设计方案**：
+  屏幕 live（内嵌 Moonlight vs 截屏桥）、计划模式（thread/resume developerInstructions）、
+  多 Agent（ACP）、以及主机别名/版本/延迟/OS 等小对齐的选型、交互、排期与待拍板项。
 - **[parity/](parity/)** — 视觉对齐素材：`proto/`（原型 390×844）、`device/`（真机缩到 390 宽）、
   `compare/`（左原型右真机并排图）。
 - **[implementation-shots/](implementation-shots/)** — v2.9 真机（Xiaomi 13）截图：首页 / 会话 / 抽屉 /
