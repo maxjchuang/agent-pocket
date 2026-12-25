@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import com.limelight.binding.crypto.AndroidCryptoProvider
 import com.limelight.binding.video.CrashListener
 import com.limelight.binding.video.MediaCodecDecoderRenderer
+import com.limelight.binding.video.MediaCodecHelper
 import com.limelight.nvstream.NvConnection
 import com.limelight.nvstream.NvConnectionListener
 import com.limelight.nvstream.StreamConfiguration
@@ -49,6 +50,7 @@ object MoonlightStream {
     private var decoder: MediaCodecDecoderRenderer? = null
     private var activity: Activity? = null
     private var attached = false
+    private var surfaceHolder: SurfaceHolder? = null
 
     private fun post(block: () -> Unit) = main.post(block)
 
@@ -94,11 +96,12 @@ object MoonlightStream {
     suspend fun connect(activity: Activity, server: Server) {
         stopInternal()
         hostKey = server.base
-        state = "connecting"; error = null; info = ""
+        state = "preparing"; error = null; info = ""
         val appCtx = activity.applicationContext
         try {
             val prepared = withContext(Dispatchers.IO) { prepare(appCtx, server) }
             val prefs = PreferenceConfiguration.readPreferences(activity)
+            MediaCodecHelper.initialize(activity, "")
             val dec = MediaCodecDecoderRenderer(activity, prefs, CrashListener { e ->
                 post { error = "解码器崩溃：${e.message}"; state = "error" }
             }, 0, false, false, "", null)
@@ -129,6 +132,8 @@ object MoonlightStream {
             this@MoonlightStream.activity = activity
             attached = false
             info = "${prefs.width}×${prefs.height} · ${prefs.fps} fps"
+            state = "connecting"
+            surfaceHolder?.let { attach(it) }
         } catch (e: Exception) {
             error = e.message ?: "连接失败"
             state = "error"
@@ -151,6 +156,7 @@ object MoonlightStream {
 
     /** SurfaceView 的 holder 准备好了；把 decoder 的渲染目标接上并开始连接。 */
     fun attach(holder: SurfaceHolder) {
+        surfaceHolder = holder
         if (attached) return
         val dec = decoder ?: return
         val c = conn ?: return
@@ -221,7 +227,7 @@ object MoonlightStream {
         try { conn?.stop() } catch (_: Exception) {}
         try { decoder?.stop() } catch (_: Exception) {}
         try { decoder?.cleanup() } catch (_: Exception) {}
-        conn = null; decoder = null; activity = null
+        conn = null; decoder = null; activity = null; surfaceHolder = null
     }
 
     private fun encodeCert(c: X509Certificate): String = Base64.encodeToString(c.encoded, Base64.NO_WRAP)

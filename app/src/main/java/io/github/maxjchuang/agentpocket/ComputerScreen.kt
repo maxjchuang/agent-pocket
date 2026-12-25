@@ -376,6 +376,14 @@ private fun ScreenPane(app: AppState, server: Server) {
                     }
                 }
             }
+            "preparing" -> {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = StateColors.running)
+                        Text("正在连接 Moonlight…", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            }
             "connecting", "live" -> {
                 Box(Modifier.fillMaxWidth().weight(0.62f).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
                     AndroidView(factory = { ctx ->

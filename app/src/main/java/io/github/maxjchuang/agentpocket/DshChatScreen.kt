@@ -70,15 +70,16 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val project = ses?.project ?: ""
     val hostName = app.server?.displayName ?: ""
     val messages = conv?.messages ?: emptyList()
+    val visible = messages.filter { it.role != "thought" }
     val pending = conv?.pending ?: emptyList()
     val running = conv?.running == true
     val listState = rememberLazyListState()
 
     BackHandler { app.threadId = null }
 
-    LaunchedEffect(messages.size, pending.size) {
-        if (messages.isNotEmpty()) {
-            runCatching { listState.scrollToItem((messages.size + pending.size).coerceAtLeast(0)) }
+    LaunchedEffect(visible.size, pending.size) {
+        if (visible.isNotEmpty()) {
+            runCatching { listState.scrollToItem((visible.size + pending.size).coerceAtLeast(0)) }
         }
     }
 
@@ -207,7 +208,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                     )
                 }
             }
-            itemsIndexed(messages.filter { it.kind != "thought" }, key = { i, m -> m.id + "-" + i }) { _, m ->
+            itemsIndexed(visible, key = { i, m -> m.id + "-" + i }) { _, m ->
                 when (m.role) {
                     "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
