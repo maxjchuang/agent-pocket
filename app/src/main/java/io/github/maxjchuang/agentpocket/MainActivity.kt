@@ -10,9 +10,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            CodexTheme {
-                CodexApp()
-            }
+            // v2.9：主题由 AppState 的「外观」偏好驱动（system / light / dark）
+            CodexApp()
         }
     }
 }

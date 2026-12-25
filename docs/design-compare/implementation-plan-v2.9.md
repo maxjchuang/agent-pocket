@@ -118,7 +118,11 @@
 
 ### Phase 6 — 电脑：终端 + 屏幕（两个独立可行性问题，先做 UI 壳）
 **6a 终端（PTY）**：
-- app-server 的 `command/exec` 是一次性命令，不是交互式 shell；需要新通道。
+- ~~app-server 的 `command/exec` 是一次性命令，不是交互式 shell；需要新通道。~~
+  **实测更新（2026-12-25）**：0.172.0 的 `command/exec` 支持 `tty:true` + `streamStdin` +
+  `streamStdoutStderr` + `command/exec/write|resize|terminate` + `command/exec/outputDelta`，
+  已经可以直接做交互式终端（我们已用该通道实现；原「PTY 网关」方案**不再需要**）。
+  下方方案 A/B 仅作为早期备选保留。
 - 方案 A（推荐）：host 侧常驻 **PTY 网关**（放进本仓库新目录 `pty-gateway/`，与 watchdog 类似的服务）：
   WebSocket `ws://host:3200/pty`，Bearer token；协议 frames：`{type:input|output|resize}`；spawn `$SHELL -il`（cwd 可指定）。
   - Android 端：`TerminalSession`（OkHttp WS）+ 文本缓冲 + Compose 终端渲染（等宽、可滚动、自动到底）+

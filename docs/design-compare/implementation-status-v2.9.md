@@ -1,0 +1,172 @@
+# Agent Pocket v2.9 落地记录（Implementation Status）
+
+- 日期：2026-12-25
+- 标准：`prototype.html` + `design-spec-v2.9.md`
+- 计划：`implementation-plan-v2.9.md`
+- 状态：**代码已写完、`assembleDebug` 通过**；真机（c3c50c49）在实现过程中从 adb 掉线，
+  本轮没能完成真机安装/截图验收，见 §4。
+
+---
+
+## 1. 这一轮已经落地的
+
+### 1.1 设计 token / 主题
+- `Theme.kt`：按设计稿换色（bg/surface/surface2/text/muted/faint/border + amber/blue/green/red），
+  StateColors 分深浅两套（CompositionLocal `LocalAppDark`）。
+- 外观：`Store.themeMode` = system/light/dark；`我的 → 外观` 浅/深切换即时生效；
+  `CodexApp()` 里按偏好包 `CodexTheme(dark)`。MainActivity 不再写死主题。
+
+### 1.2 Shell（顶栏 / 抽屉 / Agent / 主机范围）
+- `Design.kt`：`RoundIconButton`、`StateIcon`、`SectionHeader`、`ChipPill`、`ModeSegment`、
+  `AppTopBar`、`ToastOverlay`。
+- 顶栏：≡ 打开 `ModalNavigationDrawer`；中间 `Codex ⌄` 打开 Agent 切换 sheet；首页/会话右侧 🔍。
+- 抽屉：主机（全部主机 + 各台，在线点 / ✓ / 在线/离线）、设置、外观、帮助与反馈、关于、当前 AGENT 只读。
+  选中主机 → `hostScope` 持久化（`Store.hostScope`），首页/会话/电脑同步；关闭抽屉。
+- **多主机聚合**：`AppState.hostStates: Map<base, StateData>`，`refreshState()` 并发刷新所有已保存主机
+  （25s 单台超时、失败保留上次状态并标离线）；`scopeSessions()` 合并成 `HostSession(server,item)`。
+  打开别的主机的会话时会切 `server`（聊天/终端都跟着走）；`hostOnline` / `hostErrors` 供抽屉/我的/电脑用。
+- Agent sheet：当前只有 Codex（真实能力）；注明「更多 Agent 在接入计划中」。
+- `我的 → 电脑与连接` 的断开/重新连接接到 `paused` 状态：断开后刷新循环暂停，重新连接恢复。
+
+### 1.3 首页 Inbox（`HomeScreen.kt` 重写）
+- 顶栏下直接内容；无主机 chips。
+- 三区：**要你处理**（等待卡）/ **正在跑** / **最近完成**（前 6）。
+- 等待卡：
+  - 问题卡：eyebrow「等你回答 · age」、标题、问题、选项 A/B… → `openThread(host, id, option)` 作为草稿（不自动发）。
+  - 审批卡：命令预览 + 「允许一次 / 拒绝」→ 找 `AppServer.serverRequests` 里该 thread 的 approval 直接 `answerApproval`，
+    操作后刷新；「查看 ›」进对话。
+- 行：状态图标 + 标题 + `host · project` + age；FAB ＋ → 新会话。
+- 空态 / loading / error banner（仅具体 hostScope 时）/ 点错误重试。
+
+### 1.4 会话页（`SessionsScreen.kt` 重写）
+- 顶栏 + 搜索（展开输入，title/project/host 过滤）。
+- 分组：时间（今天/昨天/本周/更早，按 recencyAt）、项目（project）、工作区（host，在线点）。
+- 排序：最新 ↓ / 最早 ↑（持久化）。
+- 置顶区永远在最上、且不进入下面分组；置顶实现走 `thread/section/list` →
+  找/建名为「置顶」的 `thread/section` → `thread/section/move`；取消 = sectionId null。
+  失败时退回**本机置顶**（`Store.localPins`，标记「仅本机」）。
+- 行尾 ⋯ sheet：置顶/取消置顶、重命名（`thread/name/set`）、标记未读（暂 toast）、归档（`thread/archive`）。
+- **状态筛选 chips 已删除**。
+
+### 1.5 对话（`ChatScreen.kt` 改造）
+- Pending 卡片从 composer 上方移到 transcript 里，按设计稿样式（琥珀卡）：
+  - 问题卡：选项点击填草稿；下方发送即 `answerQuestion`。
+  - 审批卡三档：`允许一次`（accept）/ `本会话允许`（acceptForSession）/
+    `始终允许`（仅当 `proposedExecpolicyAmendment` 存在 → decision
+    `{acceptWithExecpolicyAmendment:{execpolicy_amendment:[…]}}`）/ `拒绝`（decline）。
+- 运行中：live 行「正在思考… / 停止」→ `turn/interrupt`（需要 turnId：`StatusData.turnId` 新增）。
+- 运行中发送：`排队 / 引导` 分段（持久在页面内）。
+  - 引导 → `turn/steer`（expectedTurnId = 当前 turnId）；失败提示；
+  - 排队 → 本地队列，轮询到状态不再 running 时自动发下一条；显示「已排队 N 条 · …」+ 移除。
+- 改动卡（`ChangesCard`）点开 → `app.diff = changes` → **DiffScreen** 全屏（文件卡 + 红绿行 + 统计，
+  数据来自 `fileChange.changes[].diff`，`FileChange.diff` 新增）；返回/系统返回回对话。
+- composer 占位「给 Codex 发消息…」，model chip 保留；stats 行保留。
+
+### 1.6 新会话（`NewThreadScreen.kt` 新增）
+- 主机 chips（离线 toast）、项目 = 所选主机 `hostStates` 里出现过的 cwd 去重、
+  没 cwd 时可手输 cwd；多行输入；`开始 →`。
+- `thread/start`（cwd）→ `turn/start`。**关键坑**：刚 `thread/start` 的会话还没有 rollout，
+  `thread/resume` 会报 `no rollout found for thread id`（实测），所以新会话发第一句时**跳过 resume**
+  （`AppServerApi.send(..., resume = false)`）。之后正常消息仍然 resume。
+- 创建成功 → 进该 host 的对话；返回后首页/会话能看到新线程。
+
+### 1.7 电脑（`ComputerScreen.kt` 重写）
+- `hostScope == all` → 「未选主机 · 选一台电脑开始」+ 直接主机列表（在线点/状态/›），点一台 = `chooseHostScope`。
+  **没有「打开抽屉」按钮**。
+- 具体主机：hostline（● 主机 · 在线/离线 + 右「在左侧抽屉切换主机」）、离线占位、终端/屏幕 ModeSegment。
+- **终端 = 真功能**（不是假 UI）：
+  - 用 app-server 内置的 `command/exec` **PTY** 协议：`tty:true`、`streamStdin`、`streamStdoutStderr`、
+    `processId`、`sandboxPolicy dangerFullAccess`、`disableTimeout`、`size`、`cwd`（取该主机最近会话的 cwd）；
+    shell 用 `/bin/bash -i`。
+  - 输出：监听 `command/exec/outputDelta`，base64 累积到 `AppServer.execOutput[processId]`，
+    终端区等宽 11sp 深色底、自动滚到底。
+  - 输入：`command/exec/write`（base64）；回车/执行按钮；`Ctrl-C`、`Tab`、`↑ 上一条`、`Esc`；
+    进程退出（`exitCode`）显示 + 「重开终端」；离开页面 `command/exec/terminate`。
+  - 实测（macOS 本机 0.172.0 app-server）：`echo HELLO_PTY_PROBE` 经 write → outputDelta 回来成功；
+    terminate → exitCode 1。
+  - 因此原计划里的「host 侧 PTY 网关」**不需要做**：app-server 已经自带 PTY 通道。
+- **屏幕 = 过渡方案**：卡片（Moonlight 串流 / 直接在这里查看并控制 X 的屏幕 / Sunshine · host / 开始串流）
+  → 调起已安装的 Moonlight App（`com.limelight`，失败跳 Play）。
+  **尚未接入**：内嵌串流画面、触控板/直接触控、横屏全屏、延迟状态行 —— 都是设计稿里有但本轮没有的。
+
+### 1.8 我的（`MeScreen.kt` 重写）
+- 顺序：外观 → 电脑与连接 → 串流与看门狗 → 偏好 → 关于。
+- 电脑与连接：当前主机卡（ws base、已连接/未连接、断开/重新连接）、
+  主机状态只读列表（无切换按钮）、提示「要切换连哪台电脑，请在左侧抽屉的『主机』里选」、＋ 配对新电脑。
+- 串流与看门狗：Moonlight/Sunshine 卡（打开 Sunshine 管理页）；看门狗卡（查询 Mac 地址 / 更新 IP / 改地址）。
+- 偏好：通知/审批默认/模型（说明性行，暂不可点）。
+- 关于：版本 + 检查更新（沿用 2.8 的下载/安装）。
+- 原 `ComputerScreen` 里的连接/看门狗/Moonlight 内容已全部搬过来。
+
+### 1.9 其它
+- 版本：`versionCode 11` / `versionName "2.9"`。
+- `FileChange` 增加 `diff`；`StatusData` 增加 `turnId`；`ServerRequestItem` 增加 `amendment`。
+- `BackHandler`：新会话 / Diff 返回；状态栏/导航栏 inset 补齐（NewThread / Diff）。
+- README 顶部 2.9 章节 + 设计资料入口。
+
+---
+
+## 2. 协议探针结论（实测本机 app-server 0.172.0）
+
+| 方法 | 结论 |
+|---|---|
+| `command/exec`（tty）/ `command/exec/write` / `outputDelta` / `terminate` | ✅ 实测可用（PTY 输出 / 输入 / 退出） |
+| `thread/start {cwd}` | ✅ 返回 `thread.id` |
+| 新 thread 后立刻 `thread/resume` | ❌ `no rollout found for thread id …` → 新会话第一句要跳过 resume |
+| `turn/steer` / `turn/interrupt` | schema 有：steer 需要 `expectedTurnId`，interrupt 需要 `threadId+turnId`；代码已接 |
+| 三档审批 | 响应 schema：`accept` / `acceptForSession` / `acceptWithExecpolicyAmendment` / `decline` / `cancel`；`acceptWithExecpolicyAmendment` 需 `proposedExecpolicyAmendment`（代码：有才显示「始终允许」） |
+| 置顶 | `thread/section/list` / `thread/section/create` / `thread/section/move` 已接（section 名「置顶」）；失败本地兜底 |
+| 改名 / 归档 | `thread/name/set`、`thread/archive` 已接 |
+| `thread/queue/*` | **没有**（只有 ThreadQueueChangedNotification）→ 排队是客户端本地队列 |
+| Plan 模式 | `TurnStartParams` 里没有 collaborationMode 字段（只在 ThreadResumeResponse 里回显）→ 本轮未做 |
+| `turn/diff/updated` | 有通知；本轮 Diff 用 `fileChange.changes[].diff`（不依赖该通知） |
+
+---
+
+## 3. 本轮没做的 / 与设计稿的差距
+
+| 设计稿 | 现状 | 计划 |
+|---|---|---|
+| 屏幕内嵌 Moonlight + 触控板 / 直接触控 / 横屏全屏 | 只有 idle 卡 + 打开外部 Moonlight App | Phase 6b：接 moonlight-android SDK；或后续讨论是否接受外跳 |
+| 计划模式 chip | 没做（协议未支持） | 等 app-server 支持 / 或用指令方式验证 |
+| 会话「标记未读」 | 只 toast | 查 `thread/readState/update` 等（schema 里有 ThreadReadStateChangedNotification，可再探） |
+| 对话顶栏 ⋯ 菜单 / 对话 stats 的新样式 | 旧样式（StateChip + 刷新 + 2.8 stats 行） | 下一轮收尾 |
+| 新会话里的模型 chip / 计划 chip | 没做（模型走默认） | 模型：`model/list` 已有，可下拉选择 |
+| 多 Agent（Claude Code / Gemini CLI） | 只有 Codex；Agent sheet 里只有 Codex | ACP gateway 方案（另一个版本） |
+| 首页/会话 更多细节（下拉刷新、空态插画等） | 基础版 | 打磨 |
+
+---
+
+## 4. 验证状态
+
+- ✅ `JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew assembleDebug` → BUILD SUCCESSFUL（多次，最终 2.9）。
+- ✅ 协议实测：`command/exec` PTY（本机 app-server）；`thread/start` + resume 的坑。
+- ❌ **真机安装 / 真机走查没有做**：实现过程中 `adb devices` 从 `c3c50c49` 变成空（USB 层已看不到设备），
+  重启 adb server、换用 `adb mdns` 也没有设备；环境里没有 emulator / AVD。
+  所以**界面在真机上的渲染、聚合刷新性能、终端交互、新会话流程都还没有截图/dumpsys 级验证**。
+
+### 待真机验证（设备回来后第一件事）
+1. 冷启动不崩；`logcat -b crash` 无 FATAL（2.8 的 thread/list 去重仍在）。
+2. 首页聚合（4 台已保存主机：10.74.53.192 / 10.214.79.9 / 192.168.31.99 / 192.168.31.45）：
+   30s 内能否出来；只有部分主机在线时是否正常；抽屉 host 切换后范围是否正确。
+3. 抽屉 / 顶部标题 / 搜索跳会话展开搜索 / 收起。
+4. 首页等待卡：选项 → 对话草稿；允许一次/拒绝 → 状态变化。
+5. 会话：三种分组、排序、置顶（会创建「置顶」section）、取消置顶、重命名、归档。
+6. 对话：三档审批（看当前等待的 approval 有没有 proposedExecpolicyAmendment）、
+   排队/引导/停止、点改动卡进 Diff。
+7. 电脑：未选主机 → 主机列表 → 选在线 host → 终端能出 prompt → `ls` 回车 → 输出；
+   Ctrl-C；`exit` 后重开；离开页面进程是否被 terminate。
+8. 新会话：项目来自已有 cwd；开始 → 进对话有回复；返回后列表出现。
+9. 我的：外观切换主题、断开/重新连接、看门狗查询、检查更新。
+
+---
+
+## 5. 下一步（按优先级）
+
+1. 真机验证 + 修 run-time 问题（尤其多主机聚合刷新耗时）。
+2. 屏幕的 Moonlight 内嵌（决定：接 SDK 还是先接受外跳）、触控板 / 全屏。
+3. Plan 模式（等协议或指令方案）、标记未读。
+4. Agent 多选（ACP）另开版本。
+5. 打磨（对话顶栏 ⋯、每日细节、空态）。
+
+> 设计标准仍在 `prototype.html`（已冻结）；本文件只是「实际做到哪」的记录，不改标准。

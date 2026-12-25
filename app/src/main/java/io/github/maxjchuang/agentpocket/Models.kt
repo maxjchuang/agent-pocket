@@ -92,7 +92,7 @@ data class StateData(
     val generatedAt: Long = 0,
 )
 
-data class FileChange(val path: String = "", val kind: String = "", val added: Int = 0, val deleted: Int = 0)
+data class FileChange(val path: String = "", val kind: String = "", val added: Int = 0, val deleted: Int = 0, val diff: String = "")
 
 data class Changes(val files: List<FileChange> = emptyList(), val added: Int = 0, val deleted: Int = 0)
 
@@ -145,6 +145,7 @@ data class StatusData(
     val dispatch: String = "direct",
     val locked: Boolean = false,
     val turn: TurnInfo? = null,
+    val turnId: String? = null,
     val stats: Stats? = null,
 )
 

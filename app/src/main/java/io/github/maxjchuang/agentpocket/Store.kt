@@ -114,6 +114,33 @@ class Store(context: Context) {
     fun setWatchdogUrl(url: String) {
         prefs.edit().putString("watchdog_url", url).apply()
     }
+
+    /* ---------- v2.9 的 UI 偏好 ---------- */
+
+    /** 主机范围：`all` 或 Server.base。 */
+    fun hostScope(): String = prefs.getString("host_scope", "all") ?: "all"
+    fun setHostScope(v: String) { prefs.edit().putString("host_scope", v).apply() }
+
+    /** 会话分组：time / project / workspace。 */
+    fun group(): String = prefs.getString("sessions_group", "time") ?: "time"
+    fun setGroup(v: String) { prefs.edit().putString("sessions_group", v).apply() }
+
+    /** 会话排序：new / old。 */
+    fun sort(): String = prefs.getString("sessions_sort", "new") ?: "new"
+    fun setSort(v: String) { prefs.edit().putString("sessions_sort", v).apply() }
+
+    /** 外观：system / light / dark。 */
+    fun themeMode(): String = prefs.getString("theme_mode", "system") ?: "system"
+    fun setThemeMode(v: String) { prefs.edit().putString("theme_mode", v).apply() }
+
+    /** 本地置顶（app-server 没有 section 或 section 不可用时兜底）。 */
+    fun localPins(): Set<String> {
+        val raw = prefs.getString("local_pins", "") ?: ""
+        return raw.split(',').filter { it.isNotBlank() }.toSet()
+    }
+    fun setLocalPins(ids: Set<String>) {
+        prefs.edit().putString("local_pins", ids.joinToString(",")).apply()
+    }
 }
 
 /** 扫码 / 粘贴来的地址：`ws://ip:3199/?token=xxx` → Server；旧的 http://…:3082 也认。 */

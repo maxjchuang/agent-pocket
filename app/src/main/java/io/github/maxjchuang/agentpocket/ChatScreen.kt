@@ -1,6 +1,8 @@
 package io.github.maxjchuang.agentpocket
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,7 +37,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -62,11 +68,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -86,6 +95,8 @@ fun ChatScreen(app: AppState, threadId: String) {
     var snack by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
     var showPicker by remember { mutableStateOf(false) }
+    var sendMode by remember { mutableStateOf("queue") }
+    val queued = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var catalog by remember { mutableStateOf<ModelCatalog?>(null) }
     var chosenModel by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenEffort by rememberSaveable { mutableStateOf<String?>(null) }
@@ -124,6 +135,17 @@ fun ChatScreen(app: AppState, threadId: String) {
                 hasMore = s.transcriptHasMore
                 before = s.transcriptBefore
                 error = null
+                if (queued.isNotEmpty() && s.state != "running" && !sending) {
+                    val next = queued.removeAt(0)
+                    try {
+                        AppServerApi.send(app.server!!, threadId, next, chosenModel, chosenEffort)
+                        wantBottom = true
+                        snack = "已发送排队消息"
+                    } catch (e: Exception) {
+                        queued.add(0, next)
+                        snack = e.message ?: "排队消息发送失败"
+                    }
+                }
                 if (goBottom) {
                     delay(50)
                     if (entries.isNotEmpty()) listState.scrollToItem(entries.size - 1 + if (hasMore) 1 else 0)
@@ -167,12 +189,38 @@ fun ChatScreen(app: AppState, threadId: String) {
         val text = draft.trim()
         if (text.isEmpty() || sending) return
         wantBottom = true
-        // Codex 正发来一个 requestUserInput 提问：这时输入的就是答案，不走 turn/start
+        // Codex 发来 requestUserInput 提问：这时输入的就是答案
         val pendingQ = AppServer.serverRequests.firstOrNull { it.threadId == threadId && it.questions.isNotEmpty() }
         if (pendingQ != null) {
             AppServer.answerQuestion(pendingQ, text)
             draft = ""
             snack = "已回答"
+            return
+        }
+        // 正在跑：引导（turn/steer）或本地排队（当前回合结束后自动发）
+        if (status?.state == "running") {
+            if (sendMode == "steer") {
+                val turnId = status?.turnId
+                if (!turnId.isNullOrBlank()) {
+                    sending = true
+                    scope.launch {
+                        try {
+                            AppServerApi.steer(app.server!!, threadId, turnId, text)
+                            draft = ""
+                            snack = "已引导正在跑的回合"
+                            wantBottom = true
+                        } catch (e: Exception) {
+                            snack = "引导失败：${e.message}"
+                        } finally {
+                            sending = false
+                        }
+                    }
+                    return
+                }
+            }
+            queued.add(text)
+            draft = ""
+            snack = "已排队 · 当前回合结束后发送"
             return
         }
         sending = true
@@ -181,12 +229,29 @@ fun ChatScreen(app: AppState, threadId: String) {
                 val r = AppServerApi.send(app.server!!, threadId, text, chosenModel, chosenEffort)
                 draft = ""
                 snack = r
-                wantBottom = true      // API 回来时轮询可能已把 wantBottom 消费掉；这里再置一次
+                wantBottom = true
                 tick++
             } catch (e: Exception) {
                 snack = e.message ?: "发送失败"
             } finally {
                 sending = false
+            }
+        }
+    }
+
+    fun stopTurn() {
+        val turnId = status?.turnId
+        if (turnId.isNullOrBlank()) {
+            snack = "还没拿到 turnId，稍后再试"
+            return
+        }
+        scope.launch {
+            try {
+                AppServerApi.interrupt(app.server!!, threadId, turnId)
+                snack = "已停止"
+                tick++
+            } catch (e: Exception) {
+                snack = "停止失败：${e.message}"
             }
         }
     }
@@ -249,32 +314,41 @@ fun ChatScreen(app: AppState, threadId: String) {
                 Column(
                     Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(onClick = { showPicker = true }, label = { Text(modelLabel) })
-                        if (status?.state == "running") {
+                    if (status?.state == "running") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ModeSegment(
+                                options = listOf("queue" to "排队", "steer" to "引导"),
+                                selected = sendMode,
+                                onSelect = { sendMode = it },
+                                modifier = Modifier.width(126.dp),
+                            )
                             Spacer(Modifier.width(8.dp))
-                            Text("正在跑 · 发送会追加一轮", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (sendMode == "steer") "立刻插进正在跑的回合" else "当前回合结束后发送", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    if (queued.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "已排队 ${queued.size} 条 · " + queued.first().replace("\n", " ").take(34),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { queued.removeAt(0) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("移除", fontSize = 11.5.sp) }
                         }
                     }
-                    AppServer.serverRequests.filter { it.threadId == threadId }.forEach { req ->
-                        PendingRequestCard(req)
-                    }
-                    if (options.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            options.forEach { opt ->
-                                SuggestionChip(
-                                    onClick = { draft = opt },
-                                    label = { Text(opt, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp)) },
-                                )
-                            }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AssistChip(onClick = { showPicker = true }, label = { Text(modelLabel, fontSize = 12.sp) })
                     }
                     Row(verticalAlignment = Alignment.Bottom) {
                         OutlinedTextField(
                             value = draft,
                             onValueChange = { draft = it },
                             modifier = Modifier.weight(1f),
-                            placeholder = { Text("给这个 Codex 会话发消息…") },
+                            placeholder = { Text("给 Codex 发消息…") },
                             maxLines = 5,
                             shape = RoundedCornerShape(20.dp),
                         )
@@ -313,7 +387,23 @@ fun ChatScreen(app: AppState, threadId: String) {
                     }
                 }
             }
-            itemsIndexed(shownEntries, key = { i, e -> e.id ?: "e$i-${e.at}" }) { _, e -> EntryView(e) }
+            itemsIndexed(shownEntries, key = { i, e -> e.id ?: "e$i-${e.at}" }) { _, e -> EntryView(app, e) }
+            val liveReqs = AppServer.serverRequests.filter { it.threadId == threadId }
+            itemsIndexed(liveReqs, key = { i, r -> "req-$i-${r.requestId}" }) { _, req ->
+                PendingRequestCard(req, onOption = { draft = it })
+            }
+            if (status?.state == "running") {
+                item(key = "live-running") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = StateColors.running)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在思考…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { stopTurn() }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            Text("停止", color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
             if (error != null) {
                 item { ErrorBanner("读取失败：${error}") }
             }
@@ -347,12 +437,12 @@ fun ChatScreen(app: AppState, threadId: String) {
 }
 
 @Composable
-private fun EntryView(e: TranscriptEntry) {
+private fun EntryView(app: AppState, e: TranscriptEntry) {
     when (e.role) {
         "user" -> UserBubble(e)
-        "work" -> WorkBlock(e)
+        "work" -> WorkBlock(app, e)
         "action" -> ActionRow(e.label, e.text, e.count)
-        else -> AgentBlock(e)
+        else -> AgentBlock(app, e)
     }
 }
 
@@ -379,12 +469,12 @@ private fun UserBubble(e: TranscriptEntry) {
 }
 
 @Composable
-private fun AgentBlock(e: TranscriptEntry) {
+private fun AgentBlock(app: AppState, e: TranscriptEntry) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (e.text.isNotBlank()) {
             MarkdownView(e.text)
         }
-        e.changes?.let { ChangesCard(it) }
+        e.changes?.let { ChangesCard(app, it) }
     }
 }
 
@@ -407,7 +497,7 @@ private fun ActionRow(label: String, text: String, count: Int = 1) {
 }
 
 @Composable
-private fun WorkBlock(e: TranscriptEntry) {
+private fun WorkBlock(app: AppState, e: TranscriptEntry) {
     var open by rememberSaveable(e.at) { mutableStateOf(false) }
     Column {
         Row(
@@ -433,36 +523,39 @@ private fun WorkBlock(e: TranscriptEntry) {
                         "action" -> ActionRow(w.label, w.text, w.count)
                         else -> if (w.text.isNotBlank()) MarkdownView(w.text, compact = true)
                     }
-                    w.changes?.let { ChangesCard(it) }
+                    w.changes?.let { ChangesCard(app, it) }
                 }
             }
         }
-        e.changes?.let { ChangesCard(it) }
+        e.changes?.let { ChangesCard(app, it) }
     }
 }
 
 @Composable
-private fun ChangesCard(c: Changes) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Text(
-                "改了 ${c.files.size} 个文件  +${c.added} −${c.deleted}",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            c.files.take(6).forEach { f ->
-                Row(Modifier.padding(top = 4.dp)) {
-                    Text(
-                        f.path.substringAfterLast('/').ifBlank { f.path },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("+${f.added} −${f.deleted}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+private fun ChangesCard(app: AppState, c: Changes) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { app.diff = c },
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("改了 ${c.files.size} 个文件", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    c.files.take(3).joinToString(" · ") { it.path.substringAfterLast('/') } + (if (c.files.size > 3) " · +${c.files.size - 3} 个" else ""),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
+            Text("+${c.added}", color = StateColors.done, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(4.dp))
+            Text("−${c.deleted}", color = StateColors.failed, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(2.dp))
+            Icon(Icons.Rounded.ChevronRight, contentDescription = "查看改动", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -525,57 +618,125 @@ private fun ModelPickerSheet(
 }
 
 
-/** App Server 发来的待处理请求：提问（requestUserInput）或审批。 */
+/** App Server 发来的待处理请求：提问（requestUserInput）或审批（v2.9 三档审批）。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PendingRequestCard(req: ServerRequestItem) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+private fun PendingRequestCard(req: ServerRequestItem, onOption: (String) -> Unit) {
+    val amber = StateColors.waiting
+    val q = req.questions.firstOrNull()
+    val isCommand = req.method == "item/commandExecution/requestApproval"
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(amber.copy(alpha = 0.10f))
+            .border(1.dp, amber.copy(alpha = 0.26f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (req.questions.isNotEmpty()) {
-                val q = req.questions.first()
-                Text(
-                    q.header.ifBlank { "Codex 在等你回答" },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                if (q.question.isNotBlank()) {
-                    Text(q.question, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-                if (q.options.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        q.options.forEach { opt ->
-                            Button(onClick = { AppServer.answerQuestion(req, opt) }) { Text(opt) }
-                        }
-                    }
-                }
-                Text(
-                    "也可以在下面输入回答",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-            } else {
-                Text(
-                    if (req.method == "item/commandExecution/requestApproval") "Codex 想执行这条命令" else "Codex 想改文件",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                if (req.command.isNotBlank()) {
-                    Text(req.command, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-                if (req.reason.isNotBlank()) {
-                    Text(req.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { AppServer.answerApproval(req, "accept") }) { Text("允许") }
-                    OutlinedButton(onClick = { AppServer.answerApproval(req, "decline") }) { Text("拒绝") }
+        if (q != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(amber))
+                Spacer(Modifier.width(6.dp))
+                Text("等你回答 · 问题 1", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = amber)
+            }
+            val qtext = q.question.ifBlank { q.header }
+            if (qtext.isNotBlank()) {
+                Text(qtext, fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 5.dp))
+            }
+            q.options.forEachIndexed { i, opt ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (i == 0) 8.dp else 5.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clickable { onOption(opt) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(amber.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(('A' + i).toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = amber) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(opt, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            Text(
+                "点选项会填进输入框，再按发送来回答",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(amber))
+                Spacer(Modifier.width(6.dp))
+                Text("等你批准 · " + (if (isCommand) "命令执行" else "文件改动"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = amber)
+            }
+            Text(
+                if (isCommand) "允许 Codex 运行这条命令？" else "允许 Codex 修改这些文件？",
+                fontSize = 13.5.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 5.dp),
+            )
+            if (req.command.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                    modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                ) {
+                    Text(
+                        req.command,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            if (req.reason.isNotBlank()) {
+                Text(req.reason, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                Button(
+                    onClick = { AppServer.answerApproval(req, "accept") },
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp),
+                ) { Text("允许一次", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                OutlinedButton(
+                    onClick = { AppServer.answerApproval(req, "acceptForSession") },
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp),
+                ) { Text("本会话允许", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                if (isCommand && req.amendment.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            val arr = JSONArray()
+                            req.amendment.forEach { arr.put(it) }
+                            val decision = JSONObject().put("acceptWithExecpolicyAmendment", JSONObject().put("execpolicy_amendment", arr))
+                            AppServer.respond(req, JSONObject().put("decision", decision))
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) { Text("始终允许", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                OutlinedButton(
+                    onClick = { AppServer.answerApproval(req, "decline") },
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp),
+                ) { Text("拒绝", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) }
+            }
+            Text("本会话 = 这个对话里不再问同类", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

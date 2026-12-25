@@ -43,6 +43,7 @@ data class ServerRequestItem(
     val reason: String = "",
     val connKey: String = "",
     val at: Long = System.currentTimeMillis(),
+    val amendment: List<String> = emptyList(),
 ) {
     val isQuestion: Boolean get() = method == "item/tool/requestUserInput"
     val isApproval: Boolean get() = method.endsWith("/requestApproval")
@@ -94,6 +95,11 @@ object AppServer {
 
     private fun conn(server: Server): Conn = conns.getOrPut(server.base + "|" + server.token) { Conn(server) }
 
+    /** v2.9 终端：command/exec（tty）的输出缓冲，key = 客户端给的 processId。 */
+    val execOutput = mutableStateMapOf<String, String>()
+    private val execBuf = ConcurrentHashMap<String, java.io.ByteArrayOutputStream>()
+    private val execDecoder = ConcurrentHashMap<String, java.nio.charset.CharsetDecoder>()
+
     /** 换电脑 / 忘记电脑时把旧连接都扔掉，下次用会重连。 */
     fun reset() {
         for (c in conns.values) {
@@ -125,6 +131,21 @@ object AppServer {
                         val tid = params.str("threadId")
                         val tu = params.optJSONObject("tokenUsage")
                         if (tid.isNotEmpty() && tu != null) tokenUsage[tid] = tu
+                    }
+                    method == "command/exec/outputDelta" -> {
+                        val pid = params.str("processId")
+                        val b64 = params.str("deltaBase64")
+                        if (pid.isNotEmpty() && b64.isNotEmpty()) {
+                            try {
+                                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                if (bytes.isNotEmpty()) {
+                                    val buf = execBuf.getOrPut(pid) { java.io.ByteArrayOutputStream() }
+                                    synchronized(buf) { buf.write(bytes) }
+                                    execOutput[pid] = String(synchronized(buf) { buf.toByteArray() }, Charsets.UTF_8)
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
                     }
                     method == "item/agentMessage/delta" -> {
                         val tid = params.str("threadId")
@@ -212,11 +233,18 @@ object AppServer {
                 )
             }
             "item/commandExecution/requestApproval", "item/fileChange/requestApproval" -> {
+                val amendments = ArrayList<String>()
+                val am = params.optJSONArray("proposedExecpolicyAmendment")
+                if (am != null) for (i in 0 until am.length()) {
+                    val v = am.optString(i, "")
+                    if (v.isNotBlank()) amendments.add(v)
+                }
                 serverRequests.add(
                     ServerRequestItem(
                         requestId = idObj, method = method,
                         threadId = params.str("threadId"), turnId = params.str("turnId"), itemId = params.str("itemId"),
                         command = params.str("command"), reason = params.str("reason"), connKey = c.key,
+                        amendment = amendments,
                     )
                 )
             }
@@ -318,6 +346,47 @@ object AppServer {
         val c = conn(server)
         ensureReady(c)
         return rawCall(c, method, params, timeoutMs)
+    }
+
+    /* ---------- v2.9 终端：command/exec（PTY）＋ write / resize / terminate ---------- */
+
+    /** 启动一个交互式 shell（PTY）。挂起直到进程退出（timeout 足够长）；返回 exitCode。 */
+    suspend fun startTty(server: Server, processId: String, shell: String = "/bin/bash", cwd: String? = null): Int {
+        execOutput[processId] = ""
+        execBuf.remove(processId)
+        val params = JSONObject()
+            .put("command", JSONArray().put(shell).put("-i"))
+            .put("processId", processId)
+            .put("tty", true)
+            .put("streamStdin", true)
+            .put("streamStdoutStderr", true)
+            .put("disableTimeout", true)
+            .put("size", JSONObject().put("cols", 76).put("rows", 24))
+            .put("sandboxPolicy", JSONObject().put("type", "dangerFullAccess"))
+        if (!cwd.isNullOrBlank()) params.put("cwd", cwd)
+        val res = call(server, "command/exec", params, 86_400_000L)
+        return res.optInt("exitCode", 0)
+    }
+
+    suspend fun writeTty(server: Server, processId: String, text: String) {
+        if (text.isEmpty()) return
+        val b64 = android.util.Base64.encodeToString(text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+        call(server, "command/exec/write", JSONObject().put("processId", processId).put("deltaBase64", b64), 10_000)
+    }
+
+    suspend fun resizeTty(server: Server, processId: String, cols: Int, rows: Int) {
+        try {
+            call(server, "command/exec/resize",
+                JSONObject().put("processId", processId).put("size", JSONObject().put("cols", cols).put("rows", rows)), 5_000)
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun terminateTty(server: Server, processId: String) {
+        try {
+            call(server, "command/exec/terminate", JSONObject().put("processId", processId), 5_000)
+        } catch (_: Exception) {
+        }
     }
 }
 
@@ -449,7 +518,7 @@ object AppServerApi {
             }
             totalA += add
             totalD += del
-            files.add(FileChange(c.str("path"), kind, add, del))
+            files.add(FileChange(c.str("path"), kind, add, del, diff))
         }
         if (files.isEmpty()) return null
         return Changes(files, totalA, totalD)
@@ -690,6 +759,7 @@ object AppServerApi {
             turn = lastTurn?.let {
                 TurnInfo(it.str("status"), it.longOrNull("startedAt"), it.longOrNull("durationMs"))
             },
+            turnId = lastTurn?.str("id")?.ifBlank { null },
             stats = statsOf(threadId),
         )
     }
@@ -705,13 +775,16 @@ object AppServerApi {
         MoreData(entries = transcriptOfDescTurns(desc), hasMore = nc != null, before = nc)
     }
 
-    suspend fun send(server: Server, threadId: String, message: String, model: String?, effort: String?): String =
+    suspend fun send(server: Server, threadId: String, message: String, model: String?, effort: String?, resume: Boolean = true): String =
         withContext(Dispatchers.IO) {
-            // 先把会话载入这台 app-server（和官方客户端一样），再发起一轮
-            try {
-                AppServer.call(server, "thread/resume", JSONObject().put("threadId", threadId), 60_000)
-            } catch (e: Exception) {
-                throw AppServerException("加载会话失败：${e.message}")
+            // 先把会话载入这台 app-server（和官方客户端一样），再发起一轮。
+            // 刚 thread/start 出来的新会话还没有 rollout：thread/resume 会报 no rollout，必须跳过。
+            if (resume) {
+                try {
+                    AppServer.call(server, "thread/resume", JSONObject().put("threadId", threadId), 60_000)
+                } catch (e: Exception) {
+                    throw AppServerException("加载会话失败：${e.message}")
+                }
             }
             val text = JSONObject().put("type", "text").put("text", message).put("text_elements", JSONArray())
             val params = JSONObject().put("threadId", threadId).put("input", JSONArray().put(text))
@@ -759,4 +832,58 @@ object AppServerApi {
         val def = list.firstOrNull { it.default }?.id ?: list.firstOrNull()?.id
         ModelCatalog(list, def)
     }
+    /** 置顶 / 取消置顶：把 thread 放进名字叫「置顶」的 section（没有就创建）；取消时移出 section。 */
+    suspend fun setPinned(server: Server, threadId: String, pinned: Boolean) = withContext(Dispatchers.IO) {
+        if (!pinned) {
+            AppServer.call(server, "thread/section/move",
+                JSONObject().put("threadId", threadId).put("sectionId", JSONObject.NULL), 15_000)
+            return@withContext
+        }
+        val res = AppServer.call(server, "thread/section/list", JSONObject().put("limit", 50), 15_000)
+        val arr = res.optJSONArray("data")
+        var sid: String? = null
+        if (arr != null) for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.str("name") == "置顶") { sid = o.str("id"); break }
+        }
+        if (sid == null) {
+            val c = AppServer.call(server, "thread/section/create", JSONObject().put("name", "置顶"), 15_000)
+            sid = c.optJSONObject("section")?.str("id")
+        }
+        if (sid.isNullOrBlank()) throw AppServerException("没能创建置顶分组")
+        AppServer.call(server, "thread/section/move",
+            JSONObject().put("threadId", threadId).put("sectionId", sid), 15_000)
+    }
+
+    suspend fun renameThread(server: Server, threadId: String, name: String) = withContext(Dispatchers.IO) {
+        AppServer.call(server, "thread/name/set", JSONObject().put("threadId", threadId).put("name", name), 15_000)
+    }
+
+    suspend fun archiveThread(server: Server, threadId: String) = withContext(Dispatchers.IO) {
+        AppServer.call(server, "thread/archive", JSONObject().put("threadId", threadId), 15_000)
+    }
+
+    /** v2.9 新会话：thread/start（cwd / model 可选）→ 返回 thread id。 */
+    suspend fun startThread(server: Server, cwd: String?, model: String?): String = withContext(Dispatchers.IO) {
+        val params = JSONObject()
+        if (!cwd.isNullOrBlank()) params.put("cwd", cwd)
+        if (!model.isNullOrBlank()) params.put("model", model)
+        val res = AppServer.call(server, "thread/start", params, 30_000)
+        val id = res.optJSONObject("thread")?.str("id") ?: ""
+        if (id.isBlank()) throw AppServerException("thread/start 没有返回会话 id")
+        id
+    }
+
+    /** v2.9 对话：引导当前回合（turn/steer）。 */
+    suspend fun steer(server: Server, threadId: String, turnId: String, message: String) = withContext(Dispatchers.IO) {
+        val text = JSONObject().put("type", "text").put("text", message).put("text_elements", JSONArray())
+        AppServer.call(server, "turn/steer",
+            JSONObject().put("threadId", threadId).put("expectedTurnId", turnId).put("input", JSONArray().put(text)), 30_000)
+    }
+
+    /** v2.9 对话：停止当前回合（turn/interrupt）。 */
+    suspend fun interrupt(server: Server, threadId: String, turnId: String) = withContext(Dispatchers.IO) {
+        AppServer.call(server, "turn/interrupt", JSONObject().put("threadId", threadId).put("turnId", turnId), 15_000)
+    }
+
 }

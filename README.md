@@ -3,7 +3,7 @@
 原生 Android 客户端：把跑在电脑上的 coding agents 装进手机口袋 —— 现在直连 **Codex**（codex app-server，WebSocket），未来接 DSH、Claude、Antigravity 等。
 
 - 包名 `io.github.maxjchuang.agentpocket`，应用名 **Agent Pocket**
-- versionName **2.2**，versionCode 4，minSdk 24，targetSdk 34
+- versionName **2.9**，versionCode 11，minSdk 24，targetSdk 34
 - Kotlin + Jetpack Compose + Material 3，底部 4 个 tab：首页 / 会话 / 电脑 / 我的
 
 ## 设计资料（v2.9）
@@ -12,6 +12,23 @@
 - 设计交互文档：[docs/design-compare/design-spec-v2.9.md](docs/design-compare/design-spec-v2.9.md)
 - 实施落地计划：[docs/design-compare/implementation-plan-v2.9.md](docs/design-compare/implementation-plan-v2.9.md)
 - 官方 Codex 手机端调研 / 截图对照 / 索引：[docs/design-compare/README.md](docs/design-compare/README.md)
+
+## 2.9：按设计稿重做（Inbox / 抽屉 / 会话分组 / 终端 / 屏幕）
+
+- **Shell**：顶栏 ≡ 抽屉 + 当前 Agent ⌄ + 搜索；抽屉里选主机（全部主机 / 各台，在线点 + ✓），
+  首页/会话是跨主机聚合视图；Agent 切换 sheet 目前只有 Codex。
+- **首页 Inbox**：要你处理（等待卡：选项 → 对话草稿；允许一次 / 拒绝）+ 正在跑 + 最近完成 + ＋新会话。
+- **会话**：搜索、时间 / 项目 / 工作区分组、最新 / 最早排序、置顶、⋯（置顶、重命名、归档）。
+- **对话**：三档审批（允许一次 / 本会话允许 / 始终允许[有 execpolicy amendment 时] + 拒绝）、
+  运行中「排队 / 引导 / 停止」、改动卡 → 全屏 Diff（红绿行）。
+- **新会话**：主机 → 项目（cwd）→ 一句话 → `thread/start` + `turn/start`。
+- **电脑**：只做两件事 —— **终端**（app-server `command/exec` PTY：可输入、Ctrl-C/Tab/↑/Esc、自动滚动）
+  和 **屏幕**（本期先拉起已安装的 Moonlight App；内嵌串流 / 触控板 / 横屏全屏还没接）。
+  未选主机 → 直接列主机列表；离线 → 占位。
+- **我的**：外观（浅/深）、电脑与连接（断开 / 重新连接）、主机状态（只读）、配对新电脑、
+  Moonlight/Sunshine、看门狗、偏好、关于/检查更新。
+- 设计标准与实施计划见 `docs/design-compare/`；本轮落地记录见
+  [docs/design-compare/implementation-status-v2.9.md](docs/design-compare/implementation-status-v2.9.md)。
 
 ## 2.2：改名（codex-monitor → Agent Pocket）
 
