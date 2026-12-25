@@ -14,6 +14,17 @@ data class Server(val base: String, val token: String, val name: String = "") {
     val host: String get() = Uri.parse(base).host ?: base
 }
 
+/** 屏幕串流（内嵌 Moonlight）画质设置。bitrateKbps 与 Moonlight 一致用 kbps；codec = auto/h264/hevc。 */
+data class MlConfig(
+    val width: Int = 1280,
+    val height: Int = 720,
+    val fps: Int = 60,
+    val bitrateKbps: Int = 15000,
+    val codec: String = "auto",
+) {
+    val bitrateMbps: Int get() = bitrateKbps / 1000
+}
+
 /** 指向某个 Agent 某个主机上的一条会话。 */
 data class SessionRef(val agent: String, val base: String, val sessionId: String)
 
@@ -136,6 +147,19 @@ class Store(context: Context) {
     /** 会话排序：new / old。 */
     fun sort(): String = prefs.getString("sessions_sort", "new") ?: "new"
     fun setSort(v: String) { prefs.edit().putString("sessions_sort", v).apply() }
+
+    /** 屏幕串流画质（分辨率/帧率/码率/编码）。 */
+    fun mlConfig(): MlConfig = MlConfig(
+        width = prefs.getInt("ml_width", 1280),
+        height = prefs.getInt("ml_height", 720),
+        fps = prefs.getInt("ml_fps", 60),
+        bitrateKbps = prefs.getInt("ml_bitrate_kbps", 15000),
+        codec = prefs.getString("ml_codec", "auto") ?: "auto",
+    )
+    fun setMlConfig(c: MlConfig) {
+        prefs.edit().putInt("ml_width", c.width).putInt("ml_height", c.height).putInt("ml_fps", c.fps)
+            .putInt("ml_bitrate_kbps", c.bitrateKbps).putString("ml_codec", c.codec).apply()
+    }
 
     /** 电脑页 AI 指令框的绑定。 */
     fun computerBind(): ComputerBind {

@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -440,6 +443,8 @@ private fun ScreenPane(app: AppState, server: Server) {
     var fullscreen by remember { mutableStateOf(false) }
     var preFullscreenMode by remember { mutableStateOf("pad") }
     var showKb by remember { mutableStateOf(false) }
+    var cfg by remember { mutableStateOf(StoreHolder.store?.mlConfig() ?: MlConfig()) }
+    var showQuality by remember { mutableStateOf(false) }
     val state = MoonlightStream.state
     val borderColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -698,7 +703,7 @@ private fun ScreenPane(app: AppState, server: Server) {
                             "直接在这里查看并控制 ${server.displayName} 的屏幕",
                             fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
                         )
-                        Text("Sunshine · ${server.host} · 1920×1080", fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Sunshine · ${server.host} · ${cfg.width}×${cfg.height} · ${cfg.fps} fps", fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(
                             Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
                                 .clickable(enabled = activity != null) {
@@ -713,9 +718,25 @@ private fun ScreenPane(app: AppState, server: Server) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Moonlight / Sunshine", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text(
+                "画质 · ${cfg.width}×${cfg.height} · ${cfg.fps} fps · ${cfg.bitrateMbps} Mbps ›",
+                fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).clickable { showQuality = true }.padding(vertical = 2.dp),
+            )
             Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    if (showQuality) {
+        MlQualityDialog(
+            current = cfg,
+            onDismiss = { showQuality = false },
+            onSave = { nc ->
+                cfg = nc
+                StoreHolder.store?.setMlConfig(nc)
+                showQuality = false
+                app.showToast("画质已保存 · 下次开始串流生效")
+            },
+        )
     }
     if (fullscreen && state == "live") {
         MoonlightFullscreen(server = server, onExit = { fullscreen = false }, onKeyboard = { showKb = true })
@@ -820,4 +841,54 @@ private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: 
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MlQualityDialog(current: MlConfig, onDismiss: () -> Unit, onSave: (MlConfig) -> Unit) {
+    var w by remember { mutableStateOf(current.width) }
+    var h by remember { mutableStateOf(current.height) }
+    var fps by remember { mutableStateOf(current.fps) }
+    var mbps by remember { mutableStateOf(current.bitrateMbps) }
+    var codec by remember { mutableStateOf(current.codec) }
+    val resolutions = listOf(1280 to 720, 1920 to 1080, 2560 to 1440, 3840 to 2160)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("串流画质", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Text("分辨率", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                    resolutions.forEach { (rw, rh) ->
+                        MlChip("${rw}×${rh}", w == rw && h == rh) { w = rw; h = rh }
+                    }
+                }
+                Text("帧率", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                    listOf(30, 60, 90, 120).forEach { f -> MlChip("$f fps", fps == f) { fps = f } }
+                }
+                Text("码率", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+                    listOf(5, 10, 15, 20, 30, 50).forEach { m -> MlChip("$m Mbps", mbps == m) { mbps = m } }
+                }
+                Text("编码", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+                    listOf("auto" to "自动", "h264" to "H.264", "hevc" to "H.265").forEach { (k, label) -> MlChip(label, codec == k) { codec = k } }
+                }
+                Text("修改后下次「开始串流」生效；正在进行的串流不受影响。", fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.outline)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(MlConfig(w, h, fps, mbps * 1000, codec)) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+private fun MlChip(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) { Text(text, fontSize = 12.sp, fontWeight = FontWeight(650), color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface) }
 }

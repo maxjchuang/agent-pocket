@@ -106,12 +106,23 @@ object MoonlightStream {
         try {
             val prepared = withContext(Dispatchers.IO) { prepare(appCtx, server) }
             val prefs = PreferenceConfiguration.readPreferences(activity)
+            val mc = StoreHolder.store?.mlConfig() ?: MlConfig()
+            prefs.width = mc.width
+            prefs.height = mc.height
+            prefs.fps = mc.fps
+            prefs.bitrate = mc.bitrateKbps
+            prefs.videoFormat = when (mc.codec) {
+                "h264" -> PreferenceConfiguration.FormatOption.FORCE_H264
+                "hevc" -> PreferenceConfiguration.FormatOption.FORCE_HEVC
+                else -> PreferenceConfiguration.FormatOption.AUTO
+            }
             MediaCodecHelper.initialize(activity, "")
             val dec = MediaCodecDecoderRenderer(activity, prefs, CrashListener { e ->
                 post { error = "解码器崩溃：${e.message}"; state = "error" }
             }, 0, false, false, "", null)
             var supported = MoonBridge.VIDEO_FORMAT_H264
-            if (dec.isHevcSupported) supported = supported or MoonBridge.VIDEO_FORMAT_H265
+            if (dec.isHevcSupported && mc.codec != "h264") supported = supported or MoonBridge.VIDEO_FORMAT_H265
+            if (mc.codec == "hevc" && !dec.isHevcSupported) supported = MoonBridge.VIDEO_FORMAT_H264
             val cfg = StreamConfiguration.Builder()
                 .setResolution(prefs.width, prefs.height)
                 .setLaunchRefreshRate(prefs.fps)
