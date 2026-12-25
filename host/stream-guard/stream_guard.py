@@ -268,8 +268,10 @@ def cmd_unlock_host(b64):
     except Exception:
         print(json.dumps({"ok": False, "error": "bad password encoding"})); return 1
     try:
-        r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=20)
+        log("unlock-host begin: locked=%s axTrusted=%s" % (host_locked(), subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()[-60:]))
+        r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=25)
         out = (r.stdout or b"").decode("utf-8", "ignore").strip().splitlines()
+        log("unlock-host end: rc=%s out=%s err=%s locked_now=%s" % (r.returncode, (out[-1] if out else "")[:300], (r.stderr or b"").decode("utf-8", "ignore")[-300:], host_locked()))
         if out:
             try:
                 j = json.loads(out[-1]); j["hostLocked"] = host_locked(); print(json.dumps(j)); return 0 if j.get("ok") else 1
@@ -277,6 +279,7 @@ def cmd_unlock_host(b64):
                 pass
         print(json.dumps({"ok": not host_locked(), "locked": host_locked(), "hostLocked": host_locked()})); return 0
     except Exception as e:
+        log("unlock-host error: %s" % e)
         print(json.dumps({"ok": False, "error": str(e)})); return 1
 
 

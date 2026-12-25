@@ -20,11 +20,10 @@ func main() {
         return
     }
     if cmd == "unlock" {
-        if !locked() { print("{\"ok\":true,\"locked\":false}"); return }
+        if !locked() { print("{\"ok\":true,\"locked\":false,\"note\":\"already unlocked\"}"); return }
         // 唤醒屏幕并等登录窗口就绪
         let c = Process(); c.launchPath = "/usr/bin/caffeinate"; c.arguments = ["-u", "-t", "1"]; try? c.run(); c.waitUntilExit()
-        usleep(1200 * 1000)
-        // 先按一下触发密码框，再输入
+        usleep(1600 * 1000)
         func post(_ code: CGKeyCode, down: Bool) {
             if let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) { e.post(tap: .cghidEventTap) }
         }
@@ -41,14 +40,23 @@ func main() {
                 if let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
                     e.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch); e.post(tap: .cghidEventTap)
                 }
-                usleep(18000)
+                usleep(22000)
             }
         }
-        usleep(150000)
-        post(36, down: true); usleep(30000); post(36, down: false)
-        usleep(1800 * 1000)
-        let ok = !locked()
-        print("{\"ok\":\(ok ? "true" : "false"),\"locked\":\(ok ? "false" : "true"),\"axTrusted\":\(AXIsProcessTrusted() ? "true" : "false")}")
+        // 等输入法/字段稳定，然后提交；若仍在锁屏则在几秒后补按 Return / 小键盘 Enter（可能是输入法组合态或登录慢）
+        usleep(600 * 1000)
+        post(36, down: true); usleep(35000); post(36, down: false)
+        var ok = !locked()
+        let deadline = Date().addingTimeInterval(14)
+        var tries = 0
+        while !ok && Date() < deadline {
+            usleep(350 * 1000)
+            tries += 1
+            ok = !locked()
+            if !ok && (tries == 4 || tries == 9) { post(36, down: true); usleep(35000); post(36, down: false) }
+            if !ok && tries == 14 { post(76, down: true); usleep(35000); post(76, down: false) }
+        }
+        print("{\"ok\":\(ok ? "true" : "false"),\"locked\":\(ok ? "false" : "true"),\"tries\":\(tries),\"axTrusted\":\(AXIsProcessTrusted() ? "true" : "false")}")
         return
     }
     print("usage: stream-guard-hostctl lockstate | unlock")
