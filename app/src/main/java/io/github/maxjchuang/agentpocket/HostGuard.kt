@@ -1,0 +1,119 @@
+package io.github.maxjchuang.agentpocket
+
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * 宿主机侧「串流保护」：进入串流时降低主屏分辨率、其它屏镜像主屏、覆盖锁屏遮罩（不进入采集）；
+ * 退出串流时 restore；锁屏可通过手机指纹解锁（unlock）。
+ * 具体动作由宿主机 ~/.agent-pocket/stream_guard.py + stream-guard-overlay 完成。
+ */
+object HostGuard {
+    var applied by mutableStateOf(false); private set
+    var locked by mutableStateOf(false); private set
+    var customImage by mutableStateOf(false); private set
+    var busy by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null)
+
+    private const val PATH_SETUP = "for d in \"\$HOME/Library/pnpm\" \"\$HOME/.local/share/pnpm\" \"\$HOME/.local/bin\" /opt/homebrew/bin /usr/local/bin /usr/local/share/nvm/current/bin \$HOME/.nvm/versions/node/*/bin; do [ -d \"\$d\" ] && PATH=\"\$d:\$PATH\"; done; export PATH;"
+    private const val GUARD = "python3 \"\$HOME/.agent-pocket/stream_guard.py\""
+
+    private fun lastJson(out: String): JSONObject? {
+        return out.lines().map { it.trim() }.lastOrNull { it.startsWith("{") }?.let {
+            try { JSONObject(it) } catch (_: Exception) { null }
+        }
+    }
+
+    private suspend fun sh(server: Server, args: String, timeoutMs: Long = 40_000): String {
+        val pid = "guard-" + UUID.randomUUID().toString().take(8)
+        try {
+            withTimeout(timeoutMs + 5_000) {
+                AppServer.startPipe(server, pid, listOf("/bin/bash", "-lc", PATH_SETUP + " " + GUARD + " " + args))
+            }
+            return AppServer.execOutput[pid] ?: ""
+        } finally {
+            AppServer.execOutput.remove(pid)
+        }
+    }
+
+    /** 进入串流前：降低主屏分辨率到接近 (w,h)、镜像其它屏、加锁屏遮罩。 */
+    suspend fun apply(server: Server, w: Int, h: Int) {
+        busy = true; error = null
+        try {
+            val out = sh(server, "apply $w $h")
+            val j = lastJson(out) ?: throw Exception("stream_guard apply 没有返回 JSON：${out.takeLast(160)}")
+            if (!j.optBoolean("ok", false)) throw Exception("stream_guard apply 失败")
+            applied = true
+            locked = j.optBoolean("locked", false)
+        } catch (e: Exception) {
+            error = e.message ?: "宿主机串流保护失败"
+            applied = false; locked = false
+            throw e
+        } finally { busy = false }
+    }
+
+    suspend fun unlock(server: Server) {
+        sh(server, "unlock", 15_000)
+        locked = false
+    }
+
+    suspend fun lock(server: Server) {
+        val out = sh(server, "lock", 15_000)
+        val j = lastJson(out)
+        locked = j?.optBoolean("locked", false) ?: false
+    }
+
+    /** 退出串流：还原显示配置并去掉遮罩。失败不抛出（只记 error）。 */
+    suspend fun restore(server: Server?) {
+        val s = server ?: return
+        try {
+            sh(s, "restore", 45_000)
+        } catch (e: Exception) {
+            error = e.message ?: "还原宿主机显示失败"
+        } finally {
+            applied = false; locked = false
+        }
+    }
+
+    /** 查询宿主机当前保护状态（App 重启/切回屏幕 tab 时同步）。 */
+    suspend fun sync(server: Server) {
+        try {
+            val j = lastJson(sh(server, "status", 20_000)) ?: return
+            applied = j.optBoolean("applied", false)
+            locked = j.optBoolean("locked", false)
+            customImage = j.optBoolean("customImage", false)
+        } catch (_: Exception) { }
+    }
+
+    /**
+     * 上传自定义锁屏图片（JPEG 字节，手机端已缩放压缩）。分块 base64 写宿主机；
+     * 如果正在串流会立即重启遮罩窗口让新图生效。
+     */
+    suspend fun uploadImage(server: Server, jpeg: ByteArray) {
+        busy = true; error = null
+        try {
+            val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+            sh(server, "rm -f \"\$HOME/.agent-pocket/stream-guard-lock-image.b64\"", 15_000)
+            for (chunk in b64.chunked(48000)) {
+                sh(server, "printf '%s' '$chunk' >> \"\$HOME/.agent-pocket/stream-guard-lock-image.b64\"", 15_000)
+            }
+            sh(server, "python3 -c \"import base64,pathlib; p=pathlib.Path.home()/'.agent-pocket'; (p/'stream-guard-lock-image.jpg').write_bytes(base64.b64decode((p/'stream-guard-lock-image.b64').read_text()))\"", 30_000)
+            if (applied) sh(server, "reload-overlay", 20_000)
+            customImage = true
+        } catch (e: Exception) {
+            error = e.message ?: "上传锁屏图片失败"
+            throw e
+        } finally { busy = false }
+    }
+
+    suspend fun clearImage(server: Server) {
+        try { sh(server, "clear-image", 20_000); customImage = false } catch (e: Exception) { error = e.message }
+    }
+
+    fun reset() { applied = false; locked = false }
+}

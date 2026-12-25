@@ -23,7 +23,10 @@ import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.http.PairingManager
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.security.cert.CertificateFactory
@@ -49,6 +52,8 @@ object MoonlightStream {
         private set
 
     private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var guardServer: Server? = null
     private var conn: NvConnection? = null
     private var decoder: MediaCodecDecoderRenderer? = null
     private var activity: Activity? = null
@@ -101,8 +106,12 @@ object MoonlightStream {
     suspend fun connect(activity: Activity, server: Server) {
         stopInternal()
         hostKey = server.base
+        guardServer = server
         state = "preparing"; error = null; info = ""
         val appCtx = activity.applicationContext
+        // 进串流前：宿主机降低分辨率 + 其它屏镜像主屏 + 锁屏遮罩（遮罩不进采集）
+        val mcEarly = StoreHolder.store?.mlConfig() ?: MlConfig()
+        try { HostGuard.apply(server, mcEarly.width, mcEarly.height) } catch (_: Exception) { /* 不影响串流 */ }
         try {
             val prepared = withContext(Dispatchers.IO) { prepare(appCtx, server) }
             val prefs = PreferenceConfiguration.readPreferences(activity)
@@ -154,6 +163,7 @@ object MoonlightStream {
         } catch (e: Exception) {
             error = e.message ?: "连接失败"
             state = "error"
+            HostGuard.restore(server)
         }
     }
 
@@ -196,6 +206,7 @@ object MoonlightStream {
                         if (errorCode != 0) error = "串流已断开（${errorCode}）"
                     }
                 }
+                guardServer?.let { gs -> scope.launch { HostGuard.restore(gs) } }
             }
             override fun connectionStatusUpdate(connectionStatus: Int) {}
             override fun displayMessage(message: String) { post { info = message } }
@@ -249,8 +260,11 @@ object MoonlightStream {
     }
 
     fun stop() {
+        val gs = guardServer
+        guardServer = null
         stopInternal()
         state = "idle"; error = null; pin = null; hostKey = null; info = ""; aspect = 16f / 9f
+        if (gs != null && HostGuard.applied) scope.launch { HostGuard.restore(gs) }
     }
 
     private fun stopInternal() {

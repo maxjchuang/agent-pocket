@@ -1,6 +1,9 @@
 package io.github.maxjchuang.agentpocket
 
 import android.app.Activity
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.view.SurfaceHolder
@@ -455,7 +458,22 @@ private fun ScreenPane(app: AppState, server: Server) {
             runCatching { MoonlightStream.exitFullscreenSurface() }
         }
     }
+    LaunchedEffect(server.base) { runCatching { HostGuard.sync(server) } }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
+    fun handleLockClick() {
+        val act = activity ?: return
+        if (!HostGuard.applied) return
+        if (HostGuard.locked) {
+            promptFingerprint(act, onSuccess = {
+                scope.launch {
+                    try { HostGuard.unlock(server); app.showToast("已解锁宿主机屏幕") }
+                    catch (e: Exception) { app.showToast("解锁失败：${e.message}") }
+                }
+            }, onError = { app.showToast(it) })
+        } else {
+            scope.launch { try { HostGuard.lock(server); app.showToast("宿主机屏幕已锁定") } catch (e: Exception) { app.showToast(e.message ?: "锁定失败") } }
+        }
+    }
     LaunchedEffect(fullscreen) {
         if (fullscreen) {
             preFullscreenMode = mode
@@ -723,7 +741,16 @@ private fun ScreenPane(app: AppState, server: Server) {
                 fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).clickable { showQuality = true }.padding(vertical = 2.dp),
             )
-            Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (HostGuard.applied) {
+                Text(
+                    if (HostGuard.locked) "已锁屏 · 指纹解锁" else "未锁定 · 点击锁定",
+                    fontSize = 11.5.sp, fontWeight = FontWeight(600),
+                    color = if (HostGuard.locked) StateColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { handleLockClick() }.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            } else {
+                Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     if (showQuality) {
@@ -739,7 +766,7 @@ private fun ScreenPane(app: AppState, server: Server) {
         )
     }
     if (fullscreen && state == "live") {
-        MoonlightFullscreen(server = server, onExit = { fullscreen = false }, onKeyboard = { showKb = true })
+        MoonlightFullscreen(server = server, onExit = { fullscreen = false }, onKeyboard = { showKb = true }, onLockClick = { handleLockClick() })
     }
     if (showKb) {
         var kb by remember { mutableStateOf("") }
@@ -783,7 +810,7 @@ private fun ScreenPill(text: String, onClick: () -> Unit, accent: Boolean = fals
 }
 
 @Composable
-private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: () -> Unit) {
+private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: () -> Unit, onLockClick: () -> Unit) {
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         DisposableEffect(Unit) {
@@ -835,6 +862,10 @@ private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("横屏全屏 · 直接触控 · 在画面上点按 / 拖动", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+                if (HostGuard.applied) {
+                    ScreenPill(if (HostGuard.locked) "指纹解锁" else "锁定", onClick = onLockClick)
+                    Spacer(Modifier.width(8.dp))
+                }
                 ScreenPill("键盘", onClick = onKeyboard)
                 Spacer(Modifier.width(8.dp))
                 ScreenPill("退出全屏", onClick = onExit)
@@ -891,4 +922,23 @@ private fun MlChip(text: String, on: Boolean, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) { Text(text, fontSize = 12.sp, fontWeight = FontWeight(650), color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface) }
+}
+
+/** 用手机指纹解锁宿主机（要求指纹，不提供密码兜底）。 */
+private fun promptFingerprint(activity: Activity, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        onError("需要 Android 9 及以上才能用指纹解锁")
+        return
+    }
+    try {
+        val prompt = BiometricPrompt.Builder(activity)
+            .setTitle("解锁宿主机屏幕")
+            .setDescription("验手机上指纹后，移除宿主机上的锁屏遮罩")
+            .setNegativeButton("取消", activity.mainExecutor) { _, _ -> }
+            .build()
+        prompt.authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { onSuccess() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { onError(errString?.toString() ?: "验证已取消") }
+        })
+    } catch (e: Exception) { onError(e.message ?: "无法调用指纹验证") }
 }

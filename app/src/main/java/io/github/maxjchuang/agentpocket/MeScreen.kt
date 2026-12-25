@@ -1,6 +1,9 @@
 package io.github.maxjchuang.agentpocket
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -28,6 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -201,6 +207,10 @@ fun MeScreen(app: AppState) {
                 )
             }
             MeWatchdogCard(app)
+
+            /* ---------------- 串流隐私 ---------------- */
+            MeSection("串流隐私")
+            LockImageCard(app)
 
             /* ---------------- 偏好 ---------------- */
             MeSection("偏好")
@@ -428,4 +438,66 @@ private fun MeWatchdogCard(app: AppState) {
             dismissButton = { TextButton(onClick = { editIp = false }) { Text("取消") } },
         )
     }
+}
+
+/** 我的 → 串流隐私：自定义宿主机锁屏遮罩的图片（从手机相册选，上传到宿主机）。 */
+@Composable
+private fun LockImageCard(app: AppState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { app.server?.let { runCatching { HostGuard.sync(it) } } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            val s = app.server ?: app.store.servers().firstOrNull()
+            if (s == null) { app.showToast("还没有连接电脑"); return@rememberLauncherForActivityResult }
+            busy = true; err = null
+            scope.launch {
+                try {
+                    val jpeg = withContext(Dispatchers.IO) { compressLockImage(context, uri) }
+                    HostGuard.uploadImage(s, jpeg)
+                    app.showToast("锁屏图片已更新")
+                } catch (e: Exception) { app.showToast("设置锁屏图片失败：${e.message}") }
+                finally { busy = false }
+            }
+        }
+    }
+    MeCard {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = !busy) { picker.launch("image/*") }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("锁屏图片", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Text(
+                if (busy) "正在上传…" else if (HostGuard.customImage) "已自定义 · 点击更换 ›" else "系统默认 · 点击选择 ›",
+                fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (HostGuard.customImage) {
+            Text(
+                "恢复默认", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(enabled = !busy) {
+                    scope.launch { busy = true; try { val s = app.server; if (s != null) HostGuard.clearImage(s) } finally { busy = false } }
+                }.padding(vertical = 4.dp),
+            )
+        }
+        Text(
+            "进入串流后宿主机的主屏会显示这张图片（类似锁屏，不会被串流采集）；默认是深色时钟画面。",
+            fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+private fun compressLockImage(context: Context, uri: Uri): ByteArray {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw Exception("读不到图片")
+    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw Exception("不是有效的图片")
+    val maxW = 1600; val maxH = 1000
+    val scale = minOf(1f, maxW.toFloat() / bmp.width, maxH.toFloat() / bmp.height)
+    val w = maxOf(1, (bmp.width * scale).toInt()); val h = maxOf(1, (bmp.height * scale).toInt())
+    val resized = if (scale < 1f) Bitmap.createScaledBitmap(bmp, w, h, true) else bmp
+    val out = ByteArrayOutputStream()
+    resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+    return out.toByteArray()
 }

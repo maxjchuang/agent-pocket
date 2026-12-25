@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Agent Pocket 宿主机串流保护:
+apply W H     把主屏降到接近 W×H 的低分辨率、其它屏镜像主屏、覆盖不可见的锁屏遮罩
+unlock        移除锁屏遮罩（显示配置保持）
+lock          重新加上锁屏遮罩
+restore       还原原始显示配置并移除遮罩
+status        打印状态 JSON
+"""
+import json, os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+BASE = HOME / ".agent-pocket"
+STATE = BASE / "stream-guard-state.json"
+PIDFILE = BASE / "stream-guard-overlay.pid"
+OVERLAY = BASE / "stream-guard-overlay"
+DP = "/opt/homebrew/bin/displayplacer"
+LOG = BASE / "stream-guard.log"
+
+
+def log(msg):
+    try:
+        with open(LOG, "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg) + "\n")
+    except Exception:
+        pass
+
+
+def list_displays():
+    out = subprocess.run([DP, "list"], capture_output=True, text=True, timeout=15).stdout
+    blocks, cur = [], None
+    for line in out.splitlines():
+        if line.startswith("Persistent screen id:"):
+            if cur is not None:
+                blocks.append(cur)
+            cur = {"id": line.split(":", 1)[1].strip(), "modes": [], "main": False, "enabled": True,
+                   "current_mode": None, "res": None, "hz": None, "origin": (0, 0), "scaling": False,
+                   "rotation": 0}
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"\s+mode (\d+): res:(\d+)x(\d+) hz:(\d+) color_depth:(\d+)(?: scaling:(on|off))?", line)
+        if m:
+            cur["modes"].append({"num": int(m.group(1)), "w": int(m.group(2)), "h": int(m.group(3)),
+                                 "hz": int(m.group(4)), "scaling": m.group(6) == "on"})
+            if "<-- current mode" in line:
+                cur["current_mode"] = int(m.group(1))
+            continue
+        if line.startswith("Resolution:"):
+            v = line.split(":", 1)[1].strip().split("x")
+            if len(v) == 2:
+                cur["res"] = (int(v[0]), int(v[1]))
+        elif line.startswith("Hertz:"):
+            try: cur["hz"] = int(line.split(":", 1)[1].strip())
+            except Exception: pass
+        elif line.startswith("Scaling:"):
+            cur["scaling"] =line.split(":", 1)[1].strip() == "on"
+        elif line.startswith("Rotation:"):
+            try: cur["rotation"] = int(line.split(":", 1)[1].strip().split()[0])
+            except Exception: pass
+        elif line.startswith("Origin:"):
+            mm = re.search(r"\((-?\d+),(-?\d+)\)", line)
+            if mm:
+                cur["origin"] = (int(mm.group(1)), int(mm.group(2)))
+            if "main display" in line:
+                cur["main"] = True
+        elif line.startswith("Enabled:"):
+            cur["enabled"] = line.split(":", 1)[1].strip() == "true"
+    if cur is not None:
+        blocks.append(cur)
+    return blocks
+
+
+def pick_mode(main, tw, th, want_hz=60):
+    cw, ch = main["res"]
+    cur_area = cw * ch
+    pool = [m for m in main["modes"] if m["w"] * m["h"] <= cur_area]
+    scaled = [m for m in pool if m["scaling"]]
+    if scaled:
+        pool = scaled
+    if not pool:
+        pool = main["modes"]
+
+    def score(m):
+        return (abs(m["w"] - tw) + abs(m["h"] - th), 0 if m["hz"] == want_hz else 1, m["w"] * m["h"])
+
+    best = min(pool, key=score)
+    # 若最接近的是当前分辨率、而当前都还没达到目标大小：往更低的选项走一档
+    if best["w"] == cw and best["h"] == ch and tw * th >= cur_area:
+        lower = [m for m in pool if m["w"] * m["h"] < cur_area]
+        if lower:
+            best = max(lower, key=lambda m: (m["w"] * m["h"], 0 if m["hz"] == want_hz else 1))
+    return best
+
+
+def save_state(st):
+    BASE.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(st, ensure_ascii=False, indent=2))
+
+
+def load_state():
+    if not STATE.exists():
+        return None
+    try:
+        return json.loads(STATE.read_text())
+    except Exception:
+        return None
+
+
+def overlay_alive():
+    try:
+        pid = int(PIDFILE.read_text().strip())
+        os.kill(pid, 0)
+        return pid
+    except Exception:
+        return None
+
+
+def kill_overlay():
+    pid = overlay_alive()
+    if pid:
+        try: os.kill(pid, signal.SIGTERM)
+        except Exception: pass
+        for _ in range(20):
+            try: os.kill(pid, 0)
+            except Exception: break
+            time.sleep(0.05)
+    try: PIDFILE.unlink()
+    except Exception: pass
+
+
+def launch_overlay():
+    if overlay_alive():
+        return True
+    if not OVERLAY.exists():
+        log("overlay binary missing")
+        return False
+    p = subprocess.Popen([str(OVERLAY)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    PIDFILE.write_text(str(p.pid))
+    time.sleep(0.5)
+    return overlay_alive() is not None
+
+
+def run_dp(args, label):
+    log(label + " :: " + " ".join(args))
+    r = subprocess.run([DP] + args, capture_output=True, text=True, timeout=25)
+    log("rc=%s out=%s err=%s" % (r.returncode, r.stdout[-400:], r.stderr[-400:]))
+    return r.returncode == 0
+
+
+def cmd_apply(w, h):
+    st = load_state()
+    orig = None
+    if st is not None:
+        orig = st.get("original")
+    if not orig:
+        ds = list_displays()
+        orig = []
+        for d in ds:
+            orig.append({"id": d["id"], "mode": d["current_mode"], "res": list(d["res"]), "hz": d["hz"],
+                         "origin": list(d["origin"]), "rotation": d["rotation"], "scaling": d["scaling"],
+                         "main": d["main"], "enabled": d["enabled"]})
+    if not orig:
+        print("no displays found", file=sys.stderr); return 2
+    main0 = next((d for d in orig if d.get("main")), orig[0])
+    # 用当前 display 列表里主屏的 modes 来选择低分辨率模式
+    ds = list_displays()
+    main_now = next((d for d in ds if d["id"] == main0["id"]), None) or next((d for d in ds if d.get("main")), ds[0])
+    target = pick_mode(main_now, w, h, 60)
+    tw, th = target["w"], target["h"]
+    ids = [main_now["id"]] + [d["id"] for d in ds if d["id"] != main_now["id"] and d.get("enabled", True)]
+    mirror_arg = "id:" + "+".join(ids) + f" res:{tw}x{th} scaling:{'on' if target['scaling'] else 'off'} origin:(0,0) degree:0"
+    ok = run_dp([mirror_arg], "apply mirror")
+    if not ok:
+        # fallback：不带 scaling
+        mirror_arg = "id:" + "+".join(ids) + f" res:{tw}x{th} origin:(0,0) degree:0"
+        ok = run_dp([mirror_arg], "apply mirror fallback")
+    if not ok:
+        print("displayplacer failed", file=sys.stderr); return 1
+    time.sleep(1.5)
+    launch_overlay()
+    st = {"original": orig, "applied": True, "target": [tw, th], "want": [w, h], "locked": overlay_alive() is not None}
+    save_state(st)
+    print(json.dumps({"ok": True, "resolution": [tw, th], "locked": st["locked"], "displays": ids}))
+    return 0
+
+
+def cmd_restore():
+    st = load_state()
+    kill_overlay()
+    if st is None:
+        print(json.dumps({"ok": True, "restored": False, "reason": "no state"})); return 0
+    orig = st.get("original", [])
+    args = []
+    for d in orig:
+        origin = "(%d,%d)" % (d["origin"][0], d["origin"][1])
+        args.append(f"id:{d['id']} mode:{d['mode']} origin:{origin} degree:{d.get('rotation', 0)}")
+    ok = run_dp(args, "restore modes")
+    if not ok:
+        # fallback 用 res/hz/scaling
+        args = []
+        for d in orig:
+            origin = "(%d,%d)" % (d["origin"][0], d["origin"][1])
+            args.append(f"id:{d['id']} res:{d['res'][0]}x{d['res'][1]} hz:{d['hz']} scaling:{'on' if d.get('scaling') else 'off'} origin:{origin} degree:{d.get('rotation', 0)}")
+        ok = run_dp(args, "restore res fallback")
+    time.sleep(1.5)
+    try: STATE.unlink()
+    except Exception: pass
+    print(json.dumps({"ok": ok, "restored": ok}))
+    return 0 if ok else 1
+
+
+def cmd_unlock():
+    kill_overlay()
+    st = load_state()
+    if st is not None:
+        st["locked"] = False
+        save_state(st)
+    print(json.dumps({"ok": True, "locked": False}))
+
+
+def cmd_lock():
+    st = load_state()
+    if st is None:
+        print(json.dumps({"ok": False, "error": "未进入串流保护状态"})); return 1
+    ok = launch_overlay()
+    if st is not None:
+        st["locked"] = ok
+        save_state(st)
+    print(json.dumps({"ok": ok, "locked": ok}))
+    return 0 if ok else 1
+
+
+def cmd_reload_overlay():
+    st = load_state()
+    if st is None or not st.get("applied"):
+        print(json.dumps({"ok": True, "locked": False, "applied": False}))
+        return 0
+    kill_overlay()
+    ok = launch_overlay()
+    st["locked"] = ok
+    save_state(st)
+    print(json.dumps({"ok": ok, "locked": ok, "applied": True}))
+    return 0 if ok else 1
+
+
+def cmd_clear_image():
+    try: (BASE / "stream-guard-lock-image.jpg").unlink()
+    except Exception: pass
+    try: (BASE / "stream-guard-lock-image.b64").unlink()
+    except Exception: pass
+    return cmd_reload_overlay()
+
+
+def cmd_status():
+    st = load_state() or {}
+    print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
+                      "resolution": st.get("target"), "want": st.get("want"),
+                      "customImage": (BASE / "stream-guard-lock-image.jpg").exists()}))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        print(__doc__); return 0
+    if a[0] == "apply" and len(a) >= 3:
+        return cmd_apply(int(a[1]), int(a[2]))
+    if a[0] == "restore": return cmd_restore()
+    if a[0] == "unlock": return cmd_unlock()
+    if a[0] == "lock": return cmd_lock()
+    if a[0] == "status": return cmd_status()
+    if a[0] == "reload-overlay": return cmd_reload_overlay()
+    if a[0] == "clear-image": return cmd_clear_image()
+    print(__doc__); return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
