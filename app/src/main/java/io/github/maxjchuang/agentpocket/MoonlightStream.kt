@@ -21,6 +21,7 @@ import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.http.PairingManager
+import com.limelight.nvstream.input.KeyboardPacket
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
 import kotlinx.coroutines.CoroutineScope
@@ -239,6 +240,15 @@ object MoonlightStream {
 
     /** 键盘：把 UTF-8 文本发到电脑（Moonlight sendUtf8Text）。 */
     fun typeText(text: String) { if (text.isNotEmpty()) try { conn?.sendUtf8Text(text) } catch (_: Exception) {} }
+
+    /** 发送特殊按键：vk 为 Win32 Virtual Key（US 布局），如 Enter=0x0D、Backspace=0x08、Esc=0x1B。 */
+    fun sendKey(vk: Int, modifiers: Int = 0) {
+        val c = conn ?: return
+        try {
+            c.sendKeyboardInput(vk.toShort(), KeyboardPacket.KEY_DOWN, modifiers.toByte(), 0)
+            c.sendKeyboardInput(vk.toShort(), KeyboardPacket.KEY_UP, modifiers.toByte(), 0)
+        } catch (_: Exception) {}
+    }
 
     fun click(left: Boolean = true) {
         val c = conn ?: return

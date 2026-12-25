@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -817,10 +818,45 @@ private fun ScreenPane(app: AppState, server: Server) {
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" } }),
                     )
-                    Text("发送后可继续输入；按 Enter 提交。", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                    Text("发送后可继续输入；手机键盘的提交键只发送文字，要回车请点下方 Enter。", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                    Text("快捷按键（点击直接发送，窗口不会关闭）", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 10.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ScreenPill("Esc", onClick = { MoonlightStream.sendKey(0x1B) })
+                        ScreenPill("Tab", onClick = { MoonlightStream.sendKey(0x09) })
+                        ScreenPill("⌫", onClick = { MoonlightStream.sendKey(0x08) })
+                        ScreenPill("Del", onClick = { MoonlightStream.sendKey(0x2E) })
+                        ScreenPill("Enter ⏎", onClick = { MoonlightStream.sendKey(0x0D) }, accent = true)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ScreenPill("←", onClick = { MoonlightStream.sendKey(0x25) })
+                        ScreenPill("↑", onClick = { MoonlightStream.sendKey(0x26) })
+                        ScreenPill("↓", onClick = { MoonlightStream.sendKey(0x28) })
+                        ScreenPill("→", onClick = { MoonlightStream.sendKey(0x27) })
+                        ScreenPill("Home", onClick = { MoonlightStream.sendKey(0x24) })
+                        ScreenPill("End", onClick = { MoonlightStream.sendKey(0x23) })
+                        ScreenPill("PgUp", onClick = { MoonlightStream.sendKey(0x21) })
+                        ScreenPill("PgDn", onClick = { MoonlightStream.sendKey(0x22) })
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (0x70..0x7B).forEachIndexed { i, vk -> ScreenPill("F${i + 1}", onClick = { MoonlightStream.sendKey(vk) }) }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" }; showKb = false }) { Text("发送并关闭") } },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" }; MoonlightStream.sendKey(0x0D) }) { Text("发送并回车") }
+                    TextButton(onClick = { if (kb.isNotEmpty()) { MoonlightStream.typeText(kb); kb = "" }; showKb = false }) { Text("发送并关闭") }
+                }
+            },
             dismissButton = { TextButton(onClick = { showKb = false }) { Text("关闭") } },
         )
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
