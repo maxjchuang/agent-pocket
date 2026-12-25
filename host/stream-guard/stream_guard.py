@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Agent Pocket 宿主机串流保护:
-apply W H     把主屏降到接近 W×H 的低分辨率、其它屏镜像主屏、覆盖不可见的锁屏遮罩
+apply W H     把主屏降到接近 W×H 的低分辨率、其它屏镜像主屏、覆盖锁屏遮罩
 unlock        移除锁屏遮罩（显示配置保持）
 lock          重新加上锁屏遮罩
 restore       还原原始显示配置并移除遮罩

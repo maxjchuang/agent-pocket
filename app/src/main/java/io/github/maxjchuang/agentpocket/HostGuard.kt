@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * 宿主机侧「串流保护」：进入串流时降低主屏分辨率、其它屏镜像主屏、覆盖锁屏遮罩（不进入采集）；
+ * 宿主机侧「串流保护」：进入串流时降低主屏分辨率、其它屏镜像主屏、覆盖锁屏遮罩；
  * 退出串流时 restore；锁屏可通过手机指纹解锁（unlock）。
  * 具体动作由宿主机 ~/.agent-pocket/stream_guard.py + stream-guard-overlay 完成。
  */
