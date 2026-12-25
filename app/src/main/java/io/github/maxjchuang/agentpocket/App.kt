@@ -470,6 +470,7 @@ fun CodexApp() {
     val context = LocalContext.current
     val app = remember { AppState(context) }
     Dsh.store = app.store
+    StoreHolder.store = app.store
     val dark = when (app.themeMode) {
         "dark" -> true
         "light" -> false

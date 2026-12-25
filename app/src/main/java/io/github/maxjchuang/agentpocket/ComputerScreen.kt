@@ -1,12 +1,17 @@
 package io.github.maxjchuang.agentpocket
 
 import android.content.Context
+import android.app.Activity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -53,7 +59,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -316,69 +324,195 @@ private fun MiniKey(label: String, onClick: () -> Unit) {
 @Composable
 private fun ScreenPane(app: AppState, server: Server) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf("pad") }
+    var pairBusy by remember { mutableStateOf(false) }
+    var pairError by remember { mutableStateOf<String?>(null) }
+    val state = MoonlightStream.state
     val borderColor = MaterialTheme.colorScheme.outlineVariant
+
+    DisposableEffect(server.base) {
+        onDispose {
+            if (MoonlightStream.state == "live" || MoonlightStream.state == "connecting") MoonlightStream.stop()
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(bottom = 10.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .drawBehind {
-                    drawRoundRect(
-                        color = borderColor,
-                        cornerRadius = CornerRadius(16.dp.toPx()),
-                        style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        when (state) {
+            "pairing" -> {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
+                    Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("配对 Moonlight", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("${server.displayName} · Sunshine", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            MoonlightStream.pin ?: "——",
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 10.dp),
+                        )
+                        Text(
+                            "在电脑的 Sunshine 管理页（http://${server.host}:47990）→ PIN 输入框，输入上面的 PIN 并提交；然后点下面按钮。",
+                            fontSize = 12.5.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        pairError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+                        Box(
+                            Modifier.padding(top = 14.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+                                .clickable(enabled = activity != null && !pairBusy) {
+                                    if (activity != null && !pairBusy) {
+                                        pairBusy = true; pairError = null
+                                        scope.launch {
+                                            val e = MoonlightStream.pair(activity, server, MoonlightStream.pin ?: "")
+                                            pairBusy = false
+                                            if (e == null) MoonlightStream.connect(activity, server) else pairError = e
+                                        }
+                                    }
+                                }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) { Text(if (pairBusy) "正在配对…" else "已输入 PIN，开始配对", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                        TextButton(onClick = { MoonlightStream.resetIdle() }, enabled = !pairBusy) { Text("取消", fontSize = 12.5.sp) }
+                    }
+                }
+            }
+            "connecting", "live" -> {
+                Box(Modifier.fillMaxWidth().weight(0.62f).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
+                    AndroidView(factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(h: SurfaceHolder) { MoonlightStream.attach(h) }
+                                override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
+                                override fun surfaceDestroyed(h: SurfaceHolder) {}
+                            })
+                        }
+                    }, modifier = Modifier.fillMaxSize())
+                    if (mode == "direct") {
+                        Box(Modifier.matchParentSize().pointerInput(Unit) {
+                            detectTapGestures { off -> MoonlightStream.directTap(off.x / size.width, off.y / size.height, size.width, size.height) }
+                        })
+                    }
+                    if (state == "connecting") {
+                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                Text("正在连接 Moonlight…", fontSize = 12.5.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (state == "live") StateColors.online else StateColors.running))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Moonlight · ${server.displayName}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.weight(1f))
+                    Text(MoonlightStream.info.ifBlank { if (state == "live") "已连接" else "连接中" }, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(2.dp)) {
+                        listOf("pad" to "触控板", "direct" to "直接触控").forEach { (k, label) ->
+                            val on = mode == k
+                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                                .clickable { mode = k }.padding(horizontal = 12.dp, vertical = 5.dp)) {
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight(650), color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("断开", fontSize = 12.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { MoonlightStream.stop() }.padding(horizontal = 8.dp, vertical = 6.dp))
+                }
                 Box(
-                    Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    Modifier.fillMaxWidth().weight(0.38f).padding(top = 8.dp, bottom = 4.dp).clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .then(
+                            if (mode == "pad") Modifier
+                                .pointerInput(Unit) { detectTapGestures(onTap = { MoonlightStream.click(true) }, onLongPress = { MoonlightStream.click(false) }) }
+                                .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); MoonlightStream.moveMouse(drag.x, drag.y) } }
+                            else Modifier
+                        ),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Outlined.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp)) }
-                Text("Moonlight 串流", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp))
-                Text(
-                    "直接在这里查看并控制 ${server.displayName} 的屏幕",
-                    fontSize = 12.5.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Text(
-                    "Sunshine · ${server.host} · 1920×1080",
-                    fontSize = 12.5.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ) {
+                    Text(
+                        if (mode == "pad") "触控板 · 单指拖动移动光标 · 轻点 = 左键 · 长按 = 右键"
+                        else "直接触控 · 在上方画面上点按 · 长按 = 右键",
+                        fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                    )
+                }
+            }
+            "error" -> {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
+                    Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("串流失败", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(MoonlightStream.error ?: "未知错误", fontSize = 12.5.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+                                .clickable(enabled = activity != null) {
+                                    if (activity != null) scope.launch {
+                                        if (MoonlightStream.isPaired(server)) MoonlightStream.connect(activity, server)
+                                        else MoonlightStream.beginPairing(server)
+                                    }
+                                }.padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) { Text("重试", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                            if (MoonlightStream.isPaired(server)) {
+                                Box(Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, borderColor, RoundedCornerShape(999.dp))
+                                    .clickable { scope.launch { MoonlightStream.connect(activity ?: return@launch, server) } }.padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) { Text("重新连接", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface) }
+                            }
+                            Box(Modifier.clip(RoundedCornerShape(999.dp)).border(1.dp, borderColor, RoundedCornerShape(999.dp))
+                                .clickable { MoonlightStream.beginPairing(server) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) { Text("重新配对", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface) }
+                        }
+                    }
+                }
+            }
+            else -> {
                 Box(
-                    Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
-                        .clickable { openMoonlight(context) }.padding(horizontal = 13.dp, vertical = 7.dp),
-                ) { Text("开始串流", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .drawBehind {
+                            drawRoundRect(
+                                color = borderColor,
+                                cornerRadius = CornerRadius(16.dp.toPx()),
+                                style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Outlined.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp)) }
+                        Text("Moonlight 串流", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp))
+                        Text(
+                            "直接在这里查看并控制 ${server.displayName} 的屏幕",
+                            fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text("Sunshine · ${server.host} · 1920×1080", fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(
+                            Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+                                .clickable(enabled = activity != null) {
+                                    if (activity != null) {
+                                        if (MoonlightStream.isPaired(server)) scope.launch { MoonlightStream.connect(activity, server) }
+                                        else MoonlightStream.beginPairing(server)
+                                    }
+                                }.padding(horizontal = 13.dp, vertical = 7.dp),
+                        ) { Text("开始串流", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                    }
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Moonlight / Sunshine", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Text("延迟 — ms", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-private fun openMoonlight(context: Context) {
-    val intent = context.packageManager.getLaunchIntentForPackage("com.limelight")
-        ?: Intent().setClassName("com.limelight", "com.limelight.PcView")
-    try {
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (e: Exception) {
-        Toast.makeText(context, "没装 Moonlight（或打不开）：${e.message}", Toast.LENGTH_SHORT).show()
-        try {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.limelight"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (_: Exception) {
         }
     }
 }

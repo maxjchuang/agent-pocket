@@ -7,6 +7,13 @@ plugins {
 android {
     namespace = "io.github.maxjchuang.agentpocket"
     compileSdk = 35
+    ndkVersion = "30.0.16248370"
+
+    externalNativeBuild {
+        ndkBuild {
+            path = file("src/main/jni/moonlight-core/Android.mk")
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.maxjchuang.agentpocket"
@@ -14,6 +21,9 @@ android {
         targetSdk = 34
         versionCode = 11
         versionName = "2.9"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -48,6 +58,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jcodec:jcodec:0.2.5")
+    implementation("org.jmdns:jmdns:3.6.5")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation(files("libs/zx.jar"))
 }

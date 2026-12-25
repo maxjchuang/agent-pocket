@@ -139,6 +139,10 @@ class Store(context: Context) {
     fun agent(): String = prefs.getString("agent", "codex") ?: "codex"
     fun setAgent(v: String) { prefs.edit().putString("agent", v).apply() }
 
+    /** Moonlight 配对得到的 Sunshine 服务器证书（base64 的 X.509）。 */
+    fun mlCert(base: String): String? = prefs.getString("ml_cert_$base", null)
+    fun setMlCert(base: String, v: String) { prefs.edit().putString("ml_cert_$base", v).apply() }
+
     /** DSH 会话的本地标题（ACP session/list 不带标题）。 */
     fun dshTitles(): Map<String, String> {
         val raw = prefs.getString("dsh_titles", "{}") ?: "{}"
