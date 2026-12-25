@@ -74,9 +74,10 @@ fun NewThreadScreen(app: AppState) {
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var modelLabel by remember(hostBase) { mutableStateOf("模型默认") }
+    var modelLabel by remember(hostBase) { mutableStateOf(if (app.agent == "dsh") "DeepSeek-V4-Pro" else "模型默认") }
 
-    LaunchedEffect(hostBase) {
+    LaunchedEffect(hostBase, app.agent) {
+        if (app.agent == "dsh") return@LaunchedEffect
         val s = servers.firstOrNull { it.base == hostBase } ?: return@LaunchedEffect
         try {
             val c = AppServerApi.models(s)
@@ -105,7 +106,7 @@ fun NewThreadScreen(app: AppState) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
         ) {
-            Text("用 Codex 创建", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, end = 2.dp).padding(top = 2.dp, bottom = 4.dp))
+            Text(if (app.agent == "dsh") "用 DeepSeek Harness 创建" else "用 Codex 创建", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, end = 2.dp).padding(top = 2.dp, bottom = 4.dp))
 
             NewLabel("在哪台电脑")
             FlowRow(
@@ -179,7 +180,7 @@ fun NewThreadScreen(app: AppState) {
                 }
             }
 
-            NewLabel("想让 Codex 做什么")
+            NewLabel(if (app.agent == "dsh") "想让 DeepSeek Harness 做什么" else "想让 Codex 做什么")
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -221,11 +222,18 @@ fun NewThreadScreen(app: AppState) {
                     error = null
                     scope.launch {
                         try {
-                            val id = AppServerApi.startThread(s, c, null)
-                            AppServerApi.send(s, id, text.trim(), null, null, resume = false)
-                            app.newThread = false
-                            app.openThread(id, null, s.base)
-                            app.showToast("已创建新会话")
+                            if (app.agent == "dsh") {
+                                val id = Dsh.startNew(s, c, text.trim())
+                                app.newThread = false
+                                app.openThread(id, null, s.base)
+                                app.showToast("已创建 DeepSeek Harness 会话")
+                            } else {
+                                val id = AppServerApi.startThread(s, c, null)
+                                AppServerApi.send(s, id, text.trim(), null, null, resume = false)
+                                app.newThread = false
+                                app.openThread(id, null, s.base)
+                                app.showToast("已创建新会话")
+                            }
                         } catch (e: Exception) {
                             error = "创建失败：${e.message}"
                         } finally {

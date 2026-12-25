@@ -1,0 +1,268 @@
+package io.github.maxjchuang.agentpocket
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+/**
+ * DeepSeek Harness（ACP）的对话页。UI 沿用 Codex 对话页的视觉：
+ * 居中标题 / host·project·状态 / 用户气泡 / Markdown 正文 / 审批卡 / 圆角 composer。
+ * 历史 transcript 不通过 ACP 回放，所以只显示本次连接的本地缓存。
+ */
+@Composable
+fun DshChatScreen(app: AppState, sessionId: String) {
+    val scope = rememberCoroutineScope()
+    var draft by remember { mutableStateOf("") }
+    val conv = Dsh.convs[sessionId]
+    val state = Dsh.stateOf(sessionId)
+    val ses = Dsh.sessions.firstOrNull { it.id == sessionId }
+    val title = Dsh.titleFor(sessionId)
+    val project = ses?.project ?: ""
+    val hostName = app.server?.displayName ?: ""
+    val messages = conv?.messages ?: emptyList()
+    val pending = conv?.pending ?: emptyList()
+    val running = conv?.running == true
+    val listState = rememberLazyListState()
+
+    BackHandler { app.threadId = null }
+
+    LaunchedEffect(messages.size, pending.size) {
+        if (messages.isNotEmpty()) {
+            runCatching { listState.scrollToItem((messages.size + pending.size).coerceAtLeast(0)) }
+        }
+    }
+
+    val canSend = draft.isNotBlank() && !running
+    fun sendNow() {
+        val s = app.server ?: return
+        val t = draft.trim()
+        if (t.isEmpty() || running) return
+        draft = ""
+        Dsh.send(s, sessionId, t)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().height(48.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundIconButton(onClick = { app.threadId = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        title,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight(650),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 230.dp),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(StateColors.of(state)))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "$hostName · $project · " + when (state) {
+                                "running" -> "正在跑"
+                                "waiting" -> "等你批准"
+                                else -> "已完成"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 240.dp),
+                        )
+                    }
+                }
+                RoundIconButton(onClick = { scope.launch { Dsh.refreshSessions() } }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+                }
+            }
+        },
+        bottomBar = {
+            Column(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding()
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            ) {
+                if (running) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = StateColors.running)
+                        Spacer(Modifier.width(8.dp))
+                        Text("DeepSeek Harness 正在思考…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { Dsh.cancel(sessionId) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            Text("停止", color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
+                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Box(Modifier.weight(1f).padding(vertical = 5.dp)) {
+                        if (draft.isEmpty()) Text("给 DeepSeek Harness 发消息…", fontSize = 14.5.sp, color = MaterialTheme.colorScheme.outline)
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.5.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape)
+                            .background(if (canSend) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f))
+                            .clickable(enabled = canSend) { sendNow() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送", tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(17.dp))
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(Dsh.modelLabel ?: "DeepSeek-V4-Pro", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    conv?.usage?.let { u ->
+                        val parts = u.split("/")
+                        val pct = if (parts.size == 2) (parts[0].toLongOrNull() ?: 0) * 100 / ((parts[1].toLongOrNull() ?: 0).coerceAtLeast(1)) else 0
+                        if (pct > 0) Text("上下文 $pct%", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            }
+        },
+    ) { inner ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(inner).padding(horizontal = 16.dp),
+            state = listState,
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (messages.isEmpty() && pending.isEmpty() && !running) {
+                item(key = "empty") {
+                    Text(
+                        if (Dsh.activeCached(sessionId)) "发一条消息开始对话。" else "这条 DeepSeek Harness 会话的历史消息未缓存；发一句可以继续。",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 18.dp),
+                    )
+                }
+            }
+            itemsIndexed(messages.filter { it.kind != "thought" }, key = { i, m -> m.id + "-" + i }) { _, m ->
+                when (m.role) {
+                    "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            m.text,
+                            fontSize = 14.5.sp,
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
+                        )
+                    }
+                    "tool" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("›", fontSize = 12.5.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(5.dp))
+                        Text(m.text, fontSize = 12.5.sp, fontWeight = FontWeight(600), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    else -> MarkdownView(m.text)
+                }
+            }
+            itemsIndexed(pending, key = { i, p -> "perm-$i-${p.requestId}" }) { _, p -> DshPermissionCard(p) }
+            conv?.error?.let { e -> item(key = "err") { ErrorBanner(e) } }
+            Dsh.error?.let { e ->
+                if (!Dsh.connected) item(key = "errdsh") { ErrorBanner("DeepSeek Harness：$e") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DshPermissionCard(p: DshPermission) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(StateColors.waitingBg).border(1.dp, StateColors.waitingLine, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(StateColors.waiting))
+            Spacer(Modifier.width(6.dp))
+            Text("等你批准 · DeepSeek Harness", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StateColors.waiting)
+        }
+        Text(p.title, fontSize = 15.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 7.dp))
+        Text("需要你允许才能继续这个工具调用。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((oid, label) in p.options) {
+                val allow = oid.startsWith("allow")
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(if (allow) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                        .border(1.dp, if (allow) Color.Transparent else StateColors.waitingLine, RoundedCornerShape(999.dp))
+                        .clickable { Dsh.respondPermission(p, oid) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(label, fontSize = 13.sp, fontWeight = FontWeight(650), color = if (allow) MaterialTheme.colorScheme.surface else StateColors.waiting)
+                }
+            }
+        }
+    }
+}

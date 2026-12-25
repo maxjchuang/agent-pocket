@@ -98,7 +98,7 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
     ) {
         item(key = "s-top") {
             AppTopBar(
-                title = "Codex",
+                title = app.agentTitle(),
                 onMenu = onOpenDrawer,
                 onTitle = { app.agentSheet = true },
                 onSearch = {
@@ -193,7 +193,7 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
         if (pinned.isNotEmpty()) {
             item(key = "s-pin-h") { GroupHeader("置顶", pinned.size) }
             items(pinned, key = { "sp-" + it.key }) { hs ->
-                SessionRow(app, hs, onClick = { app.openThread(hs.item.id, null, hs.server.base) }, onMenu = { menuFor = hs })
+                SessionRow(app, hs, onClick = { app.openThread(hs.item.id, null, hs.server.base) }, onMenu = { menuFor = hs }, showMenu = app.agent != "dsh")
             }
         }
         groups.forEach { g ->
@@ -201,7 +201,7 @@ fun SessionsScreen(app: AppState, onOpenDrawer: () -> Unit) {
                 GroupHeader(g.title, g.items.size, g.online)
             }
             items(g.items, key = { "s-" + app.group + "-" + it.key }) { hs ->
-                SessionRow(app, hs, onClick = { app.openThread(hs.item.id, null, hs.server.base) }, onMenu = { menuFor = hs })
+                SessionRow(app, hs, onClick = { app.openThread(hs.item.id, null, hs.server.base) }, onMenu = { menuFor = hs }, showMenu = app.agent != "dsh")
             }
         }
     }
@@ -248,7 +248,7 @@ private fun GroupHeader(title: String, count: Int, online: Boolean? = null) {
 }
 
 @Composable
-private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMenu: () -> Unit, showMenu: Boolean = true) {
     val s = hs.item
     Row(
         Modifier
@@ -284,7 +284,7 @@ private fun SessionRow(app: AppState, hs: HostSession, onClick: () -> Unit, onMe
             color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(start = 4.dp),
         )
-        RoundIconButton(onClick = onMenu, size = 30.dp) {
+        if (showMenu) RoundIconButton(onClick = onMenu, size = 30.dp) {
             Icon(
                 Icons.Rounded.MoreHoriz,
                 contentDescription = "会话操作",

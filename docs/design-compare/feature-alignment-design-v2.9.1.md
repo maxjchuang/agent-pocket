@@ -5,14 +5,30 @@
 - 背景：v2.9 的视觉对齐已完成（`visual-parity-v2.9.md`，12 组并排对比），但仍有 3 个**功能缺口**没有对齐原型：
   1. **屏幕**：只有 idle 卡；live 串流 / 触控板 / 直接触控 / 横屏全屏都没做（当前点「开始串流」只是叫起外部 Moonlight——**而且手机现在根本没装 Moonlight**：`pm list packages` 无 `com.limelight`；Mac 上 Sunshine 在 47990 正常监听）。
   2. **计划模式**：对话与新建页缺「计划」chip + `planhint` + placeholder 切换。
-  3. **多 Agent**：只有 Codex 是真的；Claude Code / Gemini CLI 是灰色「即将接入」。
+  3. **多 Agent**：只有 Codex 是真的；Claude Code / DeepSeek Harness 还是灰色「即将接入」
+     （**用户 2026-12-25 决定：不做 Gemini，第三个 Agent 用 DeepSeek Harness**）。
 - 另有 5 组「小对齐」：主机别名、Codex 版本/延迟、主机 OS、过程用时、底部 tabbar / 对话 ⋯ 菜单。
 - 已确认的宿主机事实（用于选型）：
   - `claude` 2.1.90 已装；`@zed-industries/claude-code-acp` npm 0.16.2 可获取；
-  - `gemini` CLI **未安装**，npm 上 `@google/gemini-cli` 0.74.1 可获取；
+  - DeepSeek Harness（DSH）本机是 **0.2.2-rc.1**，命令 `/Users/bytedance/Library/pnpm/dsh`；
+    内置 **ACP** profile：`dsh --profile acp`（stdio）；
+    已安装的 `@deepseek-ai/dsh-acp` README 确认：支持 `session/new`/`session/list`/`session/resume`/
+    `session/prompt`/`session/cancel`/`session/set_config_option`/`session/update`/`session/request_permission`；
+    不支持 `session/load`、历史 transcript 回放、plan/mode/命令/终端。
   - macOS `screencapture -x` 可截屏（~1MB PNG）；
   - Android SDK 里**没有 NDK**（只有 build-tools/platform-tools/platforms）；手机未装 Moonlight。
 - 设计标准不改：`prototype.html` + `design-spec-v2.9.md` 仍是标准；本文件只给「怎么补齐」。
+
+---
+
+## 决策记录（2026-12-25 晚，用户已确认）
+
+- **屏幕：走方案 A（内嵌 Moonlight）**——接受 GPLv3 + 安装 Android NDK。
+- **多 Agent：本期只做 Codex + DeepSeek Harness**（DeepSeek Harness 走其内置 ACP：`dsh --profile acp`）。
+  - Claude Code 允许宿主机 npm 装 `claude-code-acp`，但**本期先不支持**（下期）；
+  - **Gemini 不做**（不实现、UI 不出现）。
+- **计划模式：本期先不做**（`plan` chip / planhint 暂缓）。
+- 优先顺序：**DeepSeek Harness 接入 → 屏幕（Moonlight 内嵌）**；小对齐（F4/F5）穿插。
 
 ---
 
@@ -22,7 +38,7 @@
 |---|---|---|---|---|
 | F1 | 屏幕 live + 触控板/直接触控/全屏 | 内嵌 Moonlight 串流核心（方案 A）；备选 B 宿主截屏桥 | 5–8 人日 | GPLv3、NDK、配对 UX、Sunshine 兼容 |
 | F2 | 计划模式 | 用 `thread/resume.developerInstructions` 做**协议级软模式**（无需污染输入文本） | 1 人日 | 0.172 协议无 collaborationMode；仍属「指令层」约束 |
-| F3 | 多 Agent（Claude/Gemini） | `AgentAdapter` 抽象 + ACP 客户端（经 `command/exec` 的 stdio 跑 `claude-code-acp` / gemini ACP） | 3–5 人日 | Claude 已装；Gemini 需安装/验证 ACP；会话历史/授权 |
+| F3 | 多 Agent（Claude Code + **DeepSeek Harness**；不做 Gemini） | `AgentAdapter` 抽象 + 一套 ACP 客户端（经 `command/exec` 的 stdio 跑 `dsh --profile acp` / `claude-code-acp`） | 3–5 人日 | DSH 内置 ACP；Claude 需 npx；DSH 历史 transcript 不回放 → 本地缓存 |
 | F4 | 小对齐：主机别名/版本/延迟/OS/用时 | 见 §4 | 1–2 人日 | 无 |
 | F5 | 小对齐：tabbar / 对话 ⋯ 全量 / 未读 | 见 §5 | 0.5–1 人日 | 未读先做本地 |
 | F6 | 等待/审批/运行中/Diff 没有截图（数据缺口） | QA 种子：debug-only「演示数据」/真数据触发，不改产品 | 0.5 人日 | 仅验收用 |
@@ -170,53 +186,81 @@ Idle --开始串流--> Connecting --onLive--> Live --断开/出错--> Idle/Error
 
 ---
 
-## 3. F3 多 Agent（Claude Code / Gemini CLI）
+## 3. F3 多 Agent：Codex + Claude Code + DeepSeek Harness
 
-**现状**
-- 只有 Codex（codex app-server）。
-- `claude` 2.1.90 已装；`@zed-industries/claude-code-acp` 0.16.2 可 npm 取；
-- `gemini` CLI 没装；`@google/gemini-cli` 0.74.1 可 npm 取（安装后才能验 ACP）。
+**决定（2026-12-25）**：**不做 Gemini**；第三个 Agent 是 **DeepSeek Harness（DSH）**。
 
-**方案：AgentAdapter 抽象 + ACP 客户端**
+**已确认**
+- Codex：现有 codex app-server（真）。
+- Claude Code：`claude` 2.1.90 已装；`@zed-industries/claude-code-acp` 0.16.2 可 npm 取。
+- DeepSeek Harness：本机 DSH **0.2.2-rc.1**，命令 `/Users/bytedance/Library/pnpm/dsh`；安装里**自带 ACP 服务器**：
+  `dsh --profile acp`（`dsh acp --help`：Serve automation clients over Agent Client Protocol stdio）。
+  - 读安装版 `@deepseek-ai/dsh-acp` README，ACP 能力：
+    `initialize`、`authenticate`、`session/new`（cwd）、`session/list`（持久会话，分页 + cwd 过滤）、
+    `session/resume`、`session/close`、`session/prompt`、`session/cancel`、
+    `session/set_config_option`（model / reasoning_effort）、`session/update`、
+    `session/request_permission`（**一次性允许/拒绝**）。
+  - 明确不支持：`session/load`、**历史 transcript 回放**、`mode`、命令、计划、终端、客户端文件系统、elicitation。
+  - DSH 的 ACP 不支持 mode/plan → 计划模式不能靠 DSH 的 mode（见 §2 尾注）。
+- 所以：**Claude Code 与 DeepSeek Harness 共用一套 ACP 客户端**；Codex 继续现有 app-server。
 
-1. **App 侧抽象**
-   - `Agent` 枚举/codename：`codex` / `claude` / `gemini`。
-   - `interface AgentAdapter`: `listSessions(host): List<SessionItem>`、`openSession`、`send`、
-     `interrupt`、`approve(requestId, decision)`、`answerQuestion`、`startThread(cwd, text)`。
-   - `CodexAdapter` = 现有 `AppServerApi`（不动）。
-   - `AcpAdapter` = 新 ACP 客户端（下面）。
-   - `AppState.agent` 已有字段；所有 `hostStates/scopeSessions` 以 `(agent, host)` 为维度；
-     首页/会话/新会话按当前 agent 过滤；Agent sheet 变成 JSON 结束的「有真实数据」三行；
-     Agent 的 `count` 用对应 adapter 的会话数。
-2. **ACP 客户端怎么跑**
-   - 复用现有 app-server 的 `command/exec`（tty 或非 tty）在宿主机起子进程：
-     - Claude：`npx -y @zed-industries/claude-code-acp`（stdio 上是 ACP JSON-RPC；首次会下载包；需要 Claude 授权）。
-     - Gemini：`npx -y @google/gemini-cli --experimental-acp`（安装后先验证命令行是否支持 ACP；不支持则退到 `--output-format json` 的简化 adapter）。
-   - 只需普通管道（不需要终端光标控制）：`command/exec` 设 `streamStdin` + `streamStdoutStderr`；
-     收到的 stdout chunk 按 ACP 的 JSON-RPC 行协议 framing。
-   - ACP 操作：`initialize` → `session/new {cwd}` → `session/prompt {sessionId, prompt:[{type:"text",text}]}` →
-     监听 `session/update`（agent_message_chunk / tool_call / plan / usage…）→ 映射到我们的
-     `TranscriptEntry` / `WorkEntry`；`session/request_permission` → 我们的审批卡；
-     `session/cancel` → 停止。
-   - 会话列表：ACP 没有「全量历史」，所以 Claude/Gemini 的会话由 App 本地登记（`Store`：id/title/cwd/时间/last update），
-     `session/load` 可重放历史（如果 ACP 支持）。Codex 的真实 thread/list 继续用。
-   - 新建会话：`session/new` → `session/prompt`；会话的 state 我们从 ACP 事件维护（running/waiting/done）。
-3. **UI**
-   - 仅把 Agent sheet 里 Claude Code / Gemini CLI 从灰色「即将接入」改成真实行（有计数 + 可切）。
-   - 顶部标题 `Codex ⌄ / Claude Code ⌄ / Gemini CLI ⌄`；切了之后首页/会话/新建/搜索都换数据。
-   - 其它界面不动（同一个 Inbox / Sessions / Chat 组件，数据源换成 ACP adapter）。
-4. **分期**
-   - M1（2–3 人日）：`AgentAdapter` 重构 + ACP over command/exec 跑通 `claude-code-acp`：
-     新建 Claude 会话、发一句、流式回复、stop、审批（若 ACP 有）。
-   - M2（1 人日）：Claude 历史会话列表（本地登记 + optional session/load）；Agent sheet 激活 Claude。
-   - M3（1–2 人日）：安装/探测 Gemini CLI；若 ACP 可用就接，否则降级/报「未安装」。
-   - 风险：`npx` 首次下载慢/需网络；Claude 授权状态（OAuth）继承宿主机 `claude`；ACP 版本协议可能变动。
-   - **前置确认**：是否允许在宿主机 `npm i -g @zed-industries/claude-code-acp`（或让 app 每次 `npx`）？
-     是否允许安装 Gemini CLI？
+### 3.1 App 侧抽象
 
-**备选（更重）**：自建 `agent-gateway` 服务，统一代理三家 —— 不建议现在做；先 ACP。
+- `Agent` 枚举：`codex` / `claude` / `dsh`
+  （顶栏展示：`Codex ⌄` / `Claude Code ⌄` / `DeepSeek Harness ⌄`）。
+- `interface AgentAdapter`：
+  `listSessions(host)`、`startThread(cwd)`、`send(sessionId,text,model,effort)`、`interrupt(sessionId)`、
+  `approve(requestId,decision)`、`answerQuestion(...)`。
+  - `CodexAdapter`：现有 `AppServerApi`（不动）。
+  - `AcpAdapter`：新 ACP 客户端（Claude / DSH 共用；能力差异用 `AgentCapabilities` 声明）。
+- 数据维度：`hostStates` / `scopeSessions()` 从 `(host)` 扩到 `(agent, host)`；首页、会话、新会话、搜索、
+  tab 角标全部按 `state.agent` 过滤；Agent sheet 三行用各自 adapter 的真实会话计数并可切换。
+- 「我的」/「新会话项目列表」对 DSH 的 cwd 同样取已有项目；新会话用当前 agent 的 adapter 创建。
 
----
+### 3.2 ACP 怎么跑（不新增服务）
+
+- `AcpSession` 复用现有 app-server 的 `command/exec`（**非 tty**，`streamStdin` + `streamStdoutStderr`）
+  在宿主机起一个长驻子进程；stdout 按行分帧成 JSON-RPC（ACP），stdin 写请求；
+  进程断开 → 清状态、重连；同时只有一个活跃 prompt（ACP 语义）。
+  - DSH：`["dsh","--profile","acp"]`。**PATH 注意**：`dsh` 目前在 `/Users/bytedance/Library/pnpm/dsh`，
+    非交互 `command/exec` 的 PATH 可能没有它 → 先用绝对路径，或 `env.PATH` 补上；以后给设置项。
+  - Claude：`npx -y @zed-industries/claude-code-acp`（首次下载；宿主机 `claude` 授权可复用）。
+  - 每个 adapter 一个 ACP 连接（可多 session），与 Codex 的 WS 连接共存。
+- 方法 → UI：
+  - `session/new {cwd}` → 新会话；
+  - `session/list` → **DSH 真实历史列表**（ACP 有分页和 cwd 过滤）；Claude 无列表 → App 本地登记；
+    Codex 继续 `thread/list`。标题：list 摘要有 title 就用；没有就本地用首句/目录名（可重命名）。
+  - `session/prompt` → 发送；`session/cancel` → 停止；
+  - `session/update`（committed assistant / thought / tool 生命周期 / config / usage）
+    → 映射到 `TranscriptEntry` / `WorkEntry` / stats；
+  - `session/request_permission` → 审批卡。DSH 是**一次性允许/拒绝** → DSH 只显示「允许一次 / 拒绝」；
+    Codex 继续三档「允许一次 / 本会话 / 始终允许 + 拒绝」（按 adapter 能力决定按钮）。
+  - `session/set_config_option`（model / reasoning_effort）→ 模型 chip 可真正切换（DSH / Claude）；
+  - `session/resume` 不回放旧更新、`session/load` 不支持 → **历史 transcript 由 App 本地缓存**
+    （Store 按 agent+sessionId 存已看到的 transcript）；没缓存就显示「历史消息未缓存」；
+  - 离开 / 切换 / 断开时 `session/close` 我们的 DSH 会话。
+
+### 3.3 分期（先 DSH 后 Claude，共用 ACP 客户端）
+
+- **M1（2–3 人日）**：`AgentAdapter` + `AcpSession` + **DSH `--profile acp`** 跑通：
+  session/new、session/prompt、session/update 流式回复、session/cancel、request_permission（允许一次/拒绝）、
+  session/list。
+- **M2（1 人日）**：Agent sheet 三行真实化（Codex / Claude Code / DeepSeek Harness）+ 顶栏切换 +
+  数据按 agent 过滤 + 新会话（DSH）。
+- **M3（1–2 人日）**：Claude Code（`claude-code-acp`）+ 本地会话登记 + 它的权限选项。
+- **不做 Gemini**：Agent sheet 不再有 Gemini 行；原型的 Gemini 是历史评审稿（见下）。
+
+### 3.4 风险 / 待验证
+
+- `dsh` 不在非交互 PATH → 绝对路径 / 传 env；DSH ACP 的默认 provider/model 从 acp profile 来，
+  需实测（也许要 `session/set_config_option` 才能选模型）。
+- `session/list` 摘要字段（title/updatedAt?）要实测后定标题映射；DSH 历史不回放 → 本地缓存策略。
+- 两个长驻 ACP 子进程 + Codex WS 的连接管理、进程清理、重连。
+- 权限：DSH one-shot；Claude 的 permission options 以 ACP 返回为准。
+
+> **设计变更说明**：原型 `#agents` 里画的是 Codex / Claude Code / Gemini CLI（v2.9 历史评审稿）。
+> 按用户 2026-12-25 的决定，**Gemini 不实现，第三个 Agent 改为 DeepSeek Harness**；
+> v2.9.1 实施时 Agent sheet 三行 = Codex / Claude Code / DeepSeek Harness（原型不追改，以本决定为准）。
 
 ## 4. F4 小对齐（主机别名 / 版本 / 延迟 / OS / 用时）
 
@@ -255,11 +299,9 @@ Idle --开始串流--> Connecting --onLive--> Live --断开/出错--> Idle/Error
 
 ---
 
-## 7. 待拍板
+## 7. 已拍板（2026-12-25 晚）
 
-1. **屏幕**：走 A（内嵌 Moonlight，需要接受 GPLv3 + 安装 NDK）还是 B（截屏桥，2–4 fps、需系统授权）？推荐 A。
-2. **多 Agent**：先做 Claude Code（ACP，`@zed-industries/claude-code-acp`），Gemini CLI 等装好再验？允许 npm 安装吗？
-3. **计划模式**：接受用 `thread/resume.developerInstructions` 的「软约束」实现吗？（推荐；不污染用户文本）
-4. 是否需要发 GitHub Release（当前 versionName 2.9 / versionCode 11 已在真机验收，未发 Release）？
-
-确认后按 §0 的节奏开工；每个功能单独 commit + 真机截图 + 更新 `parity`。
+1. **屏幕**：走 A（内嵌 Moonlight，接受 GPLv3 + 安装 NDK）。
+2. **多 Agent**：本期只做 **Codex + DeepSeek Harness**；Claude Code 允许 npm 安装但本期不做；Gemini 不做。
+3. **计划模式**：本期先不做。
+4. 按「DeepSeek Harness → 屏幕 A → 小对齐」开工；每个功能单独 commit + 真机截图 + 更新 `parity`。

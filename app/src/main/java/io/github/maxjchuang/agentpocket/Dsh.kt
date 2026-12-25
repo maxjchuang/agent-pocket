@@ -1,0 +1,495 @@
+package io.github.maxjchuang.agentpocket
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** DeepSeek Harness（DSH）的一条持久会话；ACP session/list 只给 id/cwd。 */
+data class DshSession(val id: String, val cwd: String) {
+    val project: String get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { "会话" }
+}
+
+data class DshMessage(
+    val id: String,
+    val role: String,          // user / agent / thought / tool
+    val text: String,
+    val kind: String = "text",
+)
+
+data class DshPermission(
+    val requestId: Int,
+    val sessionId: String,
+    val toolCallId: String,
+    val title: String,
+    val options: List<Pair<String, String>>,   // optionId → 中文按钮名
+)
+
+data class DshConv(
+    val messages: List<DshMessage> = emptyList(),
+    val running: Boolean = false,
+    val pending: List<DshPermission> = emptyList(),
+    val error: String? = null,
+    val usage: String? = null,
+)
+
+/**
+ * DeepSeek Harness 的 ACP 客户端（v2.9.1）。
+ * 宿主机的 `dsh --profile acp` 是随安装自带的标准 ACP stdio server；
+ * 经由现有 Codex app-server 的 command/exec（非 tty、streamStdin/streamStdoutStderr）起子进程。
+ */
+object Dsh {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var connecting by mutableStateOf(false); private set
+    var connected by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null); private set
+    var loadingSessions by mutableStateOf(false); private set
+    var modelLabel by mutableStateOf<String?>(null); private set
+    var titlesLoading by mutableStateOf(false); private set
+
+    var store: Store? = null
+
+    val sessions = mutableStateListOf<DshSession>()
+    val convs = mutableStateMapOf<String, DshConv>()
+    val titles = mutableStateMapOf<String, String>()
+
+    private var serverRef: Server? = null
+    private var serverKey: String? = null
+    private var pid: String? = null
+    private var nextReq = 0
+    private var nextLocal = 0
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
+    private val active = mutableSetOf<String>()
+    private var lineBuf = StringBuilder()
+
+    /** app-server 的 command/exec 不继承登录 shell 的 PATH；补上 pnpm / nvm 常见位置再 exec。 */
+    private const val PATH_SETUP = "for d in \"\$HOME/Library/pnpm\" \"\$HOME/.local/share/pnpm\" \"\$HOME/.local/bin\" /opt/homebrew/bin /usr/local/bin /usr/local/share/nvm/current/bin \$HOME/.nvm/versions/node/*/bin; do [ -d \"\$d\" ] && PATH=\"\$d:\$PATH\"; done; export PATH;"
+
+    private fun keyOf(s: Server) = s.base + "|" + s.token
+
+    /** 切到 DeepSeek Harness 时调用；同一台主机重复调用是空操作。 */
+    fun ensureConnected(s: Server) {
+        val k = keyOf(s)
+        if (serverKey == k && (connected || connecting)) return
+        serverKey = k
+        serverRef = s
+        pid = null
+        lineBuf = StringBuilder()
+        connected = false
+        error = null
+        connecting = true
+        active.clear()
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        scope.launch { connect(s) }
+    }
+
+    /** AppServer 重连 / 切主机时丢掉旧 ACP 进程状态。 */
+    fun reset() {
+        serverKey = null
+        serverRef = null
+        pid = null
+        connected = false
+        connecting = false
+        active.clear()
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        lineBuf = StringBuilder()
+    }
+
+    private fun msg(e: Throwable) = e.message?.takeIf { it.isNotBlank() } ?: "DeepSeek Harness 连接失败"
+
+    private suspend fun connect(s: Server) {
+        val myPid = "dsh-" + UUID.randomUUID().toString().take(8)
+        try {
+            pid = myPid
+            store?.dshTitles()?.let { saved -> saved.forEach { (k, v) -> if (v.isNotBlank()) titles[k] = v } }
+            lineBuf = StringBuilder()
+            scope.launch { readerLoop(s, myPid) }
+            scope.launch {
+                try {
+                    AppServer.startPipe(s, myPid, listOf("/bin/bash", "-lc", PATH_SETUP + " exec dsh --profile acp"))
+                    if (pid == myPid) onProcessExit("DSH ACP 已退出")
+                } catch (e: Exception) {
+                    if (pid == myPid) onProcessExit(msg(e))
+                }
+            }
+            delay(700)
+            val init = request("initialize", JSONObject()
+                .put("protocolVersion", 1)
+                .put("clientCapabilities", JSONObject()
+                    .put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false))
+                    .put("terminal", false))
+                .put("clientInfo", JSONObject().put("name", "agent-pocket").put("version", "2.9.1")), 20_000)
+            val info = init.optJSONObject("agentInfo")
+            if (info == null || !init.has("protocolVersion")) throw Exception("DSH ACP 握手失败")
+            connected = true
+            refreshSessions()
+        } catch (e: Exception) {
+            if (pid == myPid) { error = msg(e); connected = false }
+            try { AppServer.terminateTty(s, myPid) } catch (_: Exception) {}
+        } finally {
+            connecting = false
+        }
+    }
+
+    private fun onProcessExit(reason: String) {
+        if (connected || connecting) error = reason
+        connected = false
+        val it = pending.entries.iterator()
+        while (it.hasNext()) {
+            val en = it.next()
+            en.value.cancel()
+            it.remove()
+        }
+    }
+
+    private suspend fun readerLoop(s: Server, myPid: String) {
+        var pos = 0
+        while (scope.isActive && pid == myPid) {
+            val out = AppServer.execOutput[myPid] ?: ""
+            if (out.length > pos) {
+                val chunk = out.substring(pos)
+                pos = out.length
+                lineBuf.append(chunk)
+                var nl = lineBuf.indexOf("\n")
+                while (nl >= 0) {
+                    val line = lineBuf.substring(0, nl)
+                    lineBuf.delete(0, nl + 1)
+                    processLine(line)
+                    nl = lineBuf.indexOf("\n")
+                }
+            }
+            delay(50)
+        }
+    }
+
+    private fun processLine(raw: String) {
+        val t = raw.trim()
+        if (!t.startsWith("{")) return
+        val m = try { JSONObject(t) } catch (_: Exception) { return }
+        val method = m.optString("method", "")
+        val idVal = m.opt("id")
+        if (method.isNotEmpty()) {
+            val params = m.optJSONObject("params") ?: JSONObject()
+            if (idVal != null && idVal != JSONObject.NULL) {
+                when (method) {
+                    "session/request_permission" -> handlePermission(idVal, params)
+                    else -> sendRaw(JSONObject().put("jsonrpc", "2.0").put("id", idVal)
+                        .put("error", JSONObject().put("code", -32601).put("message", "not supported")))
+                }
+            } else if (method == "session/update") {
+                handleUpdate(params)
+            }
+            return
+        }
+        val idNum = (idVal as? Number)?.toInt() ?: -1
+        pending.remove(idNum)?.complete(m)
+    }
+
+    private fun sendRaw(o: JSONObject) {
+        val s = serverRef ?: return
+        val p = pid ?: return
+        scope.launch { try { AppServer.writeTty(s, p, o.toString() + "\n") } catch (_: Exception) { } }
+    }
+
+    private suspend fun request(method: String, params: JSONObject, timeoutMs: Long = 30_000): JSONObject {
+        val id = synchronized(this) { ++nextReq }
+        val fut = CompletableDeferred<JSONObject>()
+        pending[id] = fut
+        sendRaw(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params))
+        val m = try {
+            withTimeout(timeoutMs) { fut.await() }
+        } catch (e: TimeoutCancellationException) {
+            pending.remove(id)
+            throw Exception("$method 超时")
+        }
+        val err = m.optJSONObject("error")
+        if (err != null) throw Exception(err.optString("message", "$method 失败"))
+        return m.optJSONObject("result") ?: JSONObject()
+    }
+
+    /* ---------------- 会话列表 ---------------- */
+
+    suspend fun refreshSessions() {
+        if (!connected) return
+        loadingSessions = true
+        try {
+            val res = request("session/list", JSONObject(), 20_000)
+            val arr = res.optJSONArray("sessions") ?: JSONArray()
+            val list = ArrayList<DshSession>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("sessionId", "")
+                if (id.isEmpty()) continue
+                list.add(DshSession(id, o.optString("cwd", "")))
+            }
+            sessions.clear(); sessions.addAll(list)
+            // 标题（DSH 持久日志里有 session/title，ACP 不暴露；在宿主机只读扫一遍）
+            scope.launch { fetchTitles(serverRef ?: return@launch, list) }
+        } catch (e: Exception) {
+            error = msg(e)
+        } finally {
+            loadingSessions = false
+        }
+    }
+
+    private suspend fun fetchTitles(s: Server, list: List<DshSession>) {
+        if (list.isEmpty()) return
+        titlesLoading = true
+        try {
+            val ids = list.take(30).joinToString(",") { it.id }
+            val script = "python3 - <<'PY'\n" +
+                "import os,glob,subprocess,json\n" +
+                "ids = '$ids'.split(',')\n" +
+                "for sid in ids:\n" +
+                "    fs = glob.glob(os.path.expanduser('~/.dsh/sessions/*/' + sid + '/session.v4.jsonl.zstd'))\n" +
+                "    if not fs: continue\n" +
+                "    try:\n" +
+                "        p = subprocess.Popen(['zstd','-dc',fs[0]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\n" +
+                "        title = ''\n" +
+                "        for line in p.stdout:\n" +
+                "            if b'\"session/title\"' in line:\n" +
+                "                try: title = json.loads(line.decode('utf-8','ignore')).get('data',{}).get('title','')\n" +
+                "                except Exception: pass\n" +
+                "                if title: break\n" +
+                "        p.terminate()\n" +
+                "        if title: print(sid + '\\t' + title.replace('\\n',' '))\n" +
+                "    except Exception: pass\n" +
+                "PY"
+            val tmp = "dsh-titles-" + UUID.randomUUID().toString().take(6)
+            try {
+                AppServer.startPipe(s, tmp, listOf("/bin/bash", "-lc", PATH_SETUP + " " + script))
+                val out = AppServer.execOutput[tmp] ?: ""
+                for (line in out.lines()) {
+                    val tab = line.indexOf('\t')
+                    if (tab <= 0) continue
+                    val id = line.substring(0, tab).trim()
+                    val title = line.substring(tab + 1).trim()
+                    if (id.startsWith("session-") || id.length > 20) if (title.isNotEmpty()) titles[id] = title
+                }
+                AppServer.execOutput.remove(tmp)
+                try { store?.setDshTitles(titles.toMap()) } catch (_: Exception) { }
+            } catch (_: Exception) { }
+        } finally {
+            titlesLoading = false
+        }
+    }
+
+    fun titleFor(sessionId: String): String {
+        titles[sessionId]?.takeIf { it.isNotBlank() }?.let { return it }
+        val se = sessions.firstOrNull { it.id == sessionId }
+        return if (se != null) se.project + " · " + se.id.take(8) else sessionId.take(12)
+    }
+
+    fun stateOf(sessionId: String): String = when {
+        convs[sessionId]?.running == true -> "running"
+        !convs[sessionId]?.pending.isNullOrEmpty() -> "waiting"
+        else -> "done"
+    }
+
+    fun usageOf(sessionId: String): String? = convs[sessionId]?.usage
+
+    fun activeCached(sessionId: String): Boolean = active.contains(sessionId)
+
+    fun toolTitle(sessionId: String, toolCallId: String): String {
+        val m = convs[sessionId]?.messages?.firstOrNull { it.id == "tool:$toolCallId" }
+        return m?.text?.takeIf { it.isNotBlank() } ?: "工具调用"
+    }
+
+    /* ---------------- 发送 / 停止 ---------------- */
+
+    fun send(server: Server, sessionId: String, text: String) {
+        if (text.isBlank()) return
+        if (convs[sessionId]?.running == true) return
+        val se = sessions.firstOrNull { it.id == sessionId }
+        addUserMessage(sessionId, text)
+        updateConv(sessionId) { it.copy(running = true, error = null) }
+        scope.launch {
+            try {
+                if (active.contains(sessionId).not()) resume(server, sessionId, se?.cwd ?: "")
+                val res = request("session/prompt", JSONObject().put("sessionId", sessionId)
+                    .put("prompt", JSONArray().put(JSONObject().put("type", "text").put("text", text))), 1_800_000)
+                if (res.optString("stopReason") == "cancelled") { /* done */ }
+            } catch (e: Exception) {
+                updateConv(sessionId) { it.copy(error = msg(e)) }
+            } finally {
+                updateConv(sessionId) { it.copy(running = false) }
+            }
+        }
+    }
+
+    private fun addUserMessage(sessionId: String, text: String) {
+        val uid = "u" + (++nextLocal)
+        updateConv(sessionId) { it.copy(messages = it.messages + DshMessage(uid, "user", text)) }
+    }
+
+    private suspend fun resume(server: Server, sessionId: String, cwd: String) {
+        if (active.contains(sessionId)) return
+        val res = request("session/resume", JSONObject().put("sessionId", sessionId)
+            .put("cwd", cwd).put("mcpServers", JSONArray()), 30_000)
+        applyModel(sessionId, res.optJSONArray("configOptions"))
+        active.add(sessionId)
+    }
+
+    /** 新建 DSH 会话并立刻发第一条消息；返回 sessionId。 */
+    suspend fun startNew(server: Server, cwd: String, text: String): String {
+        if (!connected) throw Exception(error ?: "DeepSeek Harness 还没连上")
+        val res = request("session/new", JSONObject().put("cwd", cwd).put("mcpServers", JSONArray()), 30_000)
+        val sid = res.optString("sessionId")
+        if (sid.isEmpty()) throw Exception("session/new 没有返回会话 id")
+        applyModel(sid, res.optJSONArray("configOptions"))
+        active.add(sid)
+        if (sessions.none { it.id == sid }) sessions.add(0, DshSession(sid, cwd))
+        titles[sid] = text.trim().replace('\n', ' ').take(24).ifBlank { "新会话" }
+        try { store?.setDshTitles(titles.toMap()) } catch (_: Exception) { }
+        addUserMessage(sid, text)
+        updateConv(sid) { it.copy(running = true, error = null) }
+        scope.launch {
+            try {
+                request("session/prompt", JSONObject().put("sessionId", sid)
+                    .put("prompt", JSONArray().put(JSONObject().put("type", "text").put("text", text))), 1_800_000)
+            } catch (e: Exception) {
+                updateConv(sid) { it.copy(error = msg(e)) }
+            } finally {
+                updateConv(sid) { it.copy(running = false) }
+            }
+        }
+        return sid
+    }
+
+    fun cancel(sessionId: String) {
+        scope.launch {
+            try { request("session/cancel", JSONObject().put("sessionId", sessionId), 10_000) } catch (_: Exception) { }
+        }
+    }
+
+    private suspend fun applyModel(sessionId: String, configOptions: JSONArray?) {
+        if (configOptions == null) return
+        var chosen: String? = null
+        var chosenName: String? = null
+        for (i in 0 until configOptions.length()) {
+            val c = configOptions.optJSONObject(i) ?: continue
+            if (c.optString("id") != "model") continue
+            val groups = c.optJSONArray("options") ?: continue
+            for (g in 0 until groups.length()) {
+                val grp = groups.optJSONObject(g) ?: continue
+                val opts = grp.optJSONArray("options") ?: continue
+                for (j in 0 until opts.length()) {
+                    val o = opts.optJSONObject(j) ?: continue
+                    val v = o.optString("value", "")
+                    val n = o.optString("name", "")
+                    if (v.contains("deepseek-account")) {
+                        if (chosen == null) { chosen = v; chosenName = n }
+                        if (n.contains("Pro", ignoreCase = true)) { chosen = v; chosenName = n }
+                    }
+                }
+            }
+        }
+        if (chosen == null) return
+        try {
+            request("session/set_config_option", JSONObject().put("sessionId", sessionId)
+                .put("configId", "model").put("value", chosen), 15_000)
+            modelLabel = chosenName
+        } catch (_: Exception) { }
+    }
+
+    private fun updateConv(sessionId: String, f: (DshConv) -> DshConv) {
+        val cur = convs[sessionId] ?: DshConv()
+        convs[sessionId] = f(cur)
+    }
+
+    /* ---------------- ACP 通知 ---------------- */
+
+    private fun handleUpdate(params: JSONObject) {
+        val sid = params.optString("sessionId")
+        val up = params.optJSONObject("update") ?: return
+        when (up.optString("sessionUpdate")) {
+            "agent_message_chunk" -> {
+                val content = up.optJSONObject("content") ?: return
+                if (content.optString("type") != "text") return
+                val text = content.optString("text", "")
+                if (text.isEmpty()) return
+                appendChunk(sid, up.optString("messageId", "msg"), "agent", text)
+            }
+            "agent_thought_chunk" -> {
+                val content = up.optJSONObject("content") ?: return
+                val text = content.optString("text", "")
+                if (text.isNotEmpty()) appendChunk(sid, "t:" + up.optString("messageId", "msg"), "thought", text)
+            }
+            "tool_call" -> {
+                val id = up.optString("toolCallId", "")
+                if (id.isEmpty()) return
+                val title = up.optString("title", "工具")
+                updateConv(sid) { c ->
+                    if (c.messages.any { it.id == "tool:$id" }) c
+                    else c.copy(messages = c.messages + DshMessage("tool:$id", "tool", title, "tool"))
+                }
+            }
+            "usage_update" -> {
+                val used = up.optLong("used", 0)
+                val size = up.optLong("size", 0)
+                if (size > 0) updateConv(sid) { it.copy(usage = "$used/$size") }
+            }
+        }
+    }
+
+    private fun appendChunk(sessionId: String, mid: String, role: String, text: String) {
+        updateConv(sessionId) { c ->
+            val idx = c.messages.indexOfLast { it.id == mid && it.role == role }
+            if (idx >= 0) {
+                val msgs = c.messages.toMutableList()
+                val old = msgs[idx]
+                msgs[idx] = old.copy(text = old.text + text)
+                c.copy(messages = msgs)
+            } else {
+                c.copy(messages = c.messages + DshMessage(mid, role, text))
+            }
+        }
+    }
+
+    private fun handlePermission(idVal: Any, params: JSONObject) {
+        val sid = params.optString("sessionId")
+        val toolCall = params.optJSONObject("toolCall")
+        val callId = toolCall?.optString("toolCallId", "") ?: ""
+        val title = toolTitle(sid, callId)
+        val arr = params.optJSONArray("options") ?: JSONArray()
+        val options = ArrayList<Pair<String, String>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val oid = o.optString("optionId", "")
+            val kind = o.optString("kind", "")
+            val label = when (kind) {
+                "allow_once" -> "允许一次"
+                "reject_once" -> "拒绝"
+                else -> o.optString("name", oid)
+            }
+            if (oid.isNotEmpty()) options.add(oid to label)
+        }
+        val rid = (idVal as? Number)?.toInt() ?: -1
+        updateConv(sid) { c ->
+            c.copy(pending = c.pending + DshPermission(rid, sid, callId, title, options))
+        }
+    }
+
+    fun respondPermission(perm: DshPermission, optionId: String) {
+        updateConv(perm.sessionId) { c -> c.copy(pending = c.pending.filterNot { it.requestId == perm.requestId }) }
+        sendRaw(JSONObject().put("jsonrpc", "2.0").put("id", perm.requestId)
+            .put("result", JSONObject().put("outcome", JSONObject().put("outcome", "selected").put("optionId", optionId))))
+    }
+}

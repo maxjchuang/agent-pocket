@@ -59,7 +59,7 @@ fun HomeScreen(app: AppState, onOpenDrawer: () -> Unit) {
         ) {
             item(key = "home-top") {
                 AppTopBar(
-                    title = "Codex",
+                    title = app.agentTitle(),
                     onMenu = onOpenDrawer,
                     onTitle = { app.agentSheet = true },
                     onSearch = { app.tab = 1; app.searchOpen = true },

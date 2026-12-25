@@ -181,6 +181,8 @@ class AppState(context: Context) {
     var themeMode by mutableStateOf(store.themeMode())
     var localPins by mutableStateOf(store.localPins())
     var agentSheet by mutableStateOf(false)
+    /** 当前 Agent：codex / dsh（v2.9.1 只支持这两个）。 */
+    var agent by mutableStateOf(store.agent())
     var compTab by mutableStateOf("term")   // 电脑页：终端 / 屏幕
     var diff by mutableStateOf<Changes?>(null)   // 对话 → 全屏改动
 
@@ -194,6 +196,7 @@ class AppState(context: Context) {
 
     fun disconnect() {
         paused = true
+        Dsh.reset()
         AppServer.reset()
         error = "已断开"
         showToast("已断开连接")
@@ -206,6 +209,21 @@ class AppState(context: Context) {
     }
 
     fun setTheme(mode: String) { themeMode = mode; store.setThemeMode(mode) }
+
+    fun agentTitle(): String = if (agent == "dsh") "DeepSeek Harness" else "Codex"
+
+    fun chooseAgent(a: String) {
+        if (agent == a) return
+        agent = a
+        store.setAgent(a)
+        threadId = null
+        diff = null
+        newThread = false
+        pendingDraft = null
+        searchOpen = false
+        search = ""
+        if (a == "dsh") Dsh.ensureConnected(server ?: return)
+    }
     fun chooseGroup(g: String) { group = g; store.setGroup(g) }
     fun toggleSort() { sort = if (sort == "new") "old" else "new"; store.setSort(sort) }
 
@@ -213,6 +231,7 @@ class AppState(context: Context) {
 
     /** 当前 hostScope 覆盖的会话（合并各主机快照），顺序按置顶 + recency。 */
     fun scopeSessions(): List<HostSession> {
+        if (agent == "dsh") return dshSessionsScope()
         val ss = store.servers().filter { hostScope == "all" || it.base == hostScope }
         val out = ArrayList<HostSession>()
         for (s in ss) hostStates[s.base]?.sessions?.forEach { out.add(HostSession(s, it)) }
@@ -221,6 +240,38 @@ class AppState(context: Context) {
     }
 
     fun waitingCount(): Int = scopeSessions().count { it.item.state == "waiting" }
+
+    /** 当前 Agent 下的 Codex 会话数（Agent sheet 用）。 */
+    fun codexSessionCount(): Int {
+        var n = 0
+        for (s in store.servers()) if (hostScope == "all" || s.base == hostScope) n += hostStates[s.base]?.sessions?.size ?: 0
+        return n
+    }
+
+    /** DeepSeek Harness 的会话，映射成与 Codex 相同的行模型（Home / Sessions 共用）。 */
+    fun dshSessionsScope(): List<HostSession> {
+        val s = server ?: return emptyList()
+        val now = System.currentTimeMillis() / 1000
+        return Dsh.sessions.mapIndexed { idx, ds ->
+            val conv = Dsh.convs[ds.id]
+            val st = if (conv?.running == true) "running" else "done"
+            HostSession(s, SessionItem(
+                id = ds.id,
+                title = Dsh.titleFor(ds.id),
+                project = ds.project,
+                state = st,
+                model = Dsh.modelLabel,
+                cwd = ds.cwd,
+                updatedAt = now - idx * 3600L,
+                recencyAt = now - idx * 3600L,
+                pinned = false,
+                activityAgeSec = idx * 3600L,
+                question = null,
+                questions = emptyList(),
+                lastAction = null,
+            ))
+        }
+    }
 
     fun chooseHostScope(scope: String) {
         hostScope = scope
@@ -418,6 +469,7 @@ class AppState(context: Context) {
 fun CodexApp() {
     val context = LocalContext.current
     val app = remember { AppState(context) }
+    Dsh.store = app.store
     val dark = when (app.themeMode) {
         "dark" -> true
         "light" -> false
@@ -438,6 +490,11 @@ private fun AppRoot(app: AppState) {
             }
             delay(5000)
         }
+    }
+
+    LaunchedEffect(app.agent, app.server?.base, app.server?.token, app.paused) {
+        val s = app.server
+        if (app.agent == "dsh" && s != null && !app.paused) Dsh.ensureConnected(s)
     }
 
     LaunchedEffect(Unit) {
@@ -461,6 +518,7 @@ private fun AppRoot(app: AppState) {
         when {
             server == null -> ConnectScreen(app)
             app.diff != null -> DiffScreen(app, app.diff!!)
+            app.agent == "dsh" && app.threadId != null -> DshChatScreen(app, app.threadId!!)
             app.threadId != null -> ChatScreen(app, app.threadId!!)
             app.newThread -> NewThreadScreen(app)
             else -> MainScaffold(app)
@@ -747,34 +805,32 @@ private fun AgentSheet(app: AppState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
             Text("切换 Agent", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 8.dp))
             Text("切换后，首页、会话、新建都只属于这个 Agent", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 10.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { app.agentSheet = false }.padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-                    Text("✦", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Codex", fontSize = 14.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface)
-                    Text("${app.scopeSessions().size} 个会话 · ${app.waitingCount()} 个在等你", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(Icons.Rounded.Check, contentDescription = "当前 Agent", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
-            }
-            listOf("Claude Code" to "即将接入", "Gemini CLI" to "即将接入").forEach { (name, meta) ->
+            val codexWaiting = app.hostStates.values.sumOf { st -> st.sessions.count { it.state == "waiting" } }
+            val rows = listOf(
+                Triple("codex", "Codex", "${app.codexSessionCount()} 个会话 · $codexWaiting 个在等你"),
+                Triple("dsh", "DeepSeek Harness",
+                    if (Dsh.connected) "${Dsh.sessions.size} 个会话 · ACP" else if (Dsh.connecting) "正在连接…" else (Dsh.error ?: "尚未连接")),
+            )
+            for ((id, name, sub) in rows) {
+                val on = app.agent == id
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp))
+                        .background(if (on) MaterialTheme.colorScheme.surfaceVariant else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { app.chooseAgent(id); app.agentSheet = false }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                        Text("✦", fontSize = 15.sp, color = MaterialTheme.colorScheme.outline)
-                    }
+                    Box(
+                        Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
+                            .background(if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("✦", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Spacer(Modifier.width(11.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(name, fontSize = 14.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-                        Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                        Text(name, fontSize = 14.5.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface)
+                        Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (on) Icon(Icons.Rounded.Check, contentDescription = "当前 Agent", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(17.dp))
                 }
             }
             Box(

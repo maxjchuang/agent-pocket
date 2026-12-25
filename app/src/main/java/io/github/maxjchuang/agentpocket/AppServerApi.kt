@@ -368,6 +368,22 @@ object AppServer {
         return res.optInt("exitCode", 0)
     }
 
+    /** 非 tty 的流式管道进程（DSH ACP：stdio JSON-RPC）。挂起直到进程退出；输出在 execOutput。 */
+    suspend fun startPipe(server: Server, processId: String, command: List<String>, cwd: String? = null): Int {
+        execOutput[processId] = ""
+        execBuf.remove(processId)
+        val params = JSONObject()
+            .put("command", JSONArray(command))
+            .put("processId", processId)
+            .put("streamStdin", true)
+            .put("streamStdoutStderr", true)
+            .put("disableTimeout", true)
+            .put("sandboxPolicy", JSONObject().put("type", "dangerFullAccess"))
+        if (!cwd.isNullOrBlank()) params.put("cwd", cwd)
+        val res = call(server, "command/exec", params, 86_400_000L)
+        return res.optInt("exitCode", 0)
+    }
+
     suspend fun writeTty(server: Server, processId: String, text: String) {
         if (text.isEmpty()) return
         val b64 = android.util.Base64.encodeToString(text.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)

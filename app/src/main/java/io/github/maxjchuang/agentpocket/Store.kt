@@ -135,6 +135,24 @@ class Store(context: Context) {
     fun themeMode(): String = prefs.getString("theme_mode", "system") ?: "system"
     fun setThemeMode(v: String) { prefs.edit().putString("theme_mode", v).apply() }
 
+    /** 当前 Agent：codex / dsh（本期只支持这两个）。 */
+    fun agent(): String = prefs.getString("agent", "codex") ?: "codex"
+    fun setAgent(v: String) { prefs.edit().putString("agent", v).apply() }
+
+    /** DSH 会话的本地标题（ACP session/list 不带标题）。 */
+    fun dshTitles(): Map<String, String> {
+        val raw = prefs.getString("dsh_titles", "{}") ?: "{}"
+        return try {
+            val o = JSONObject(raw)
+            o.keys().asSequence().associateWith { o.optString(it, "") }
+        } catch (_: Exception) { emptyMap() }
+    }
+    fun setDshTitles(v: Map<String, String>) {
+        val o = JSONObject()
+        v.forEach { (k, value) -> o.put(k, value) }
+        prefs.edit().putString("dsh_titles", o.toString()).apply()
+    }
+
     /** 本地置顶（app-server 没有 section 或 section 不可用时兜底）。 */
     fun localPins(): Set<String> {
         val raw = prefs.getString("local_pins", "") ?: ""
