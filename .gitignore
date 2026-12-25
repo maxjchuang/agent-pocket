@@ -7,3 +7,5 @@ local.properties
 .idea/
 *.apk
 .DS_Store
+
+__pycache__/
