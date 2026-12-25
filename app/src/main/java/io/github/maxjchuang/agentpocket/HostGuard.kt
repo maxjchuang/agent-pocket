@@ -18,6 +18,7 @@ object HostGuard {
     var locked by mutableStateOf(false); private set
     var customImage by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
+    var hostLocked by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null)
 
     private const val PATH_SETUP = "for d in \"\$HOME/Library/pnpm\" \"\$HOME/.local/share/pnpm\" \"\$HOME/.local/bin\" /opt/homebrew/bin /usr/local/bin /usr/local/share/nvm/current/bin \$HOME/.nvm/versions/node/*/bin; do [ -d \"\$d\" ] && PATH=\"\$d:\$PATH\"; done; export PATH;"
@@ -57,6 +58,27 @@ object HostGuard {
         } finally { busy = false }
     }
 
+    /**
+     * 真正的 macOS 锁屏解锁：手机指纹已经通过后，把宿主机登录密码交给宿主机 helper，
+     * 由它唤醒屏幕并通过 CGEvent 输入登录窗口密码。成功返回 true 并 hostLocked=false。
+     */
+    suspend fun unlockHost(server: Server, password: String): Boolean {
+        error = null
+        try {
+            val b64 = Base64.encodeToString(password.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val out = sh(server, "unlock-host $b64", 35_000)
+            val j = lastJson(out)
+            val ok = j?.optBoolean("ok", false) == true || j?.optBoolean("hostLocked", true) == false
+            hostLocked = !ok
+            if (!ok) error = j?.optString("error", "")?.takeIf { it.isNotBlank() } ?: "宿主机解锁失败（密码不对或仍在锁屏）"
+            return ok
+        } catch (e: Exception) {
+            error = e.message ?: "宿主机解锁失败"
+            hostLocked = true
+            return false
+        }
+    }
+
     suspend fun unlock(server: Server) {
         sh(server, "unlock", 15_000)
         locked = false
@@ -87,6 +109,7 @@ object HostGuard {
             applied = j.optBoolean("applied", false)
             locked = j.optBoolean("locked", false)
             customImage = j.optBoolean("customImage", false)
+            hostLocked = j.optBoolean("hostLocked", false)
         } catch (_: Exception) { }
     }
 

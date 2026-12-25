@@ -449,6 +449,7 @@ private fun ScreenPane(app: AppState, server: Server) {
     var showKb by remember { mutableStateOf(false) }
     var cfg by remember { mutableStateOf(StoreHolder.store?.mlConfig() ?: MlConfig()) }
     var showQuality by remember { mutableStateOf(false) }
+    var unlocking by remember { mutableStateOf(false) }
     val state = MoonlightStream.state
     val borderColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -466,6 +467,28 @@ private fun ScreenPane(app: AppState, server: Server) {
     }
     LaunchedEffect(server.base) { runCatching { HostGuard.sync(server) } }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
+    fun beginStreamingFromIdle() {
+        val act = activity ?: return
+        if (HostGuard.hostLocked) {
+            val pw = app.store.hostPassword()
+            if (pw.isBlank()) { app.showToast("先到「我的 → 串流隐私」填写宿主机锁屏密码"); return }
+            if (unlocking) return
+            promptFingerprint(act, onSuccess = {
+                scope.launch {
+                    unlocking = true
+                    val ok = HostGuard.unlockHost(server, pw)
+                    unlocking = false
+                    if (ok) {
+                        app.showToast("宿主机已解锁")
+                        if (MoonlightStream.isPaired(server)) MoonlightStream.connect(act, server) else MoonlightStream.beginPairing(server)
+                    } else app.showToast(HostGuard.error ?: "宿主机解锁失败")
+                }
+            }, onError = { app.showToast(it) })
+        } else {
+            if (MoonlightStream.isPaired(server)) scope.launch { MoonlightStream.connect(act, server) }
+            else MoonlightStream.beginPairing(server)
+        }
+    }
     fun handleLockClick() {
         val act = activity ?: return
         if (!HostGuard.applied) return
@@ -722,21 +745,25 @@ private fun ScreenPane(app: AppState, server: Server) {
                             Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Outlined.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp)) }
-                        Text("Moonlight 串流", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp))
                         Text(
-                            "直接在这里查看并控制 ${server.displayName} 的屏幕",
+                            if (HostGuard.hostLocked) "宿主机已锁屏" else "Moonlight 串流",
+                            fontSize = 17.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp),
+                        )
+                        Text(
+                            if (HostGuard.hostLocked) "用手机指纹解锁宿主机后，即可开始串流"
+                            else "直接在这里查看并控制 ${server.displayName} 的屏幕",
                             fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
                         )
                         Text("Sunshine · ${server.host} · ${cfg.width}×${cfg.height} · ${cfg.fps} fps", fontSize = 12.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(
                             Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
-                                .clickable(enabled = activity != null) {
-                                    if (activity != null) {
-                                        if (MoonlightStream.isPaired(server)) scope.launch { MoonlightStream.connect(activity, server) }
-                                        else MoonlightStream.beginPairing(server)
-                                    }
-                                }.padding(horizontal = 13.dp, vertical = 7.dp),
-                        ) { Text("开始串流", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                                .clickable(enabled = activity != null && !unlocking) { beginStreamingFromIdle() }.padding(horizontal = 13.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                if (unlocking) "正在解锁宿主机…" else if (HostGuard.hostLocked) "指纹解锁并开始串流" else "开始串流",
+                                fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface,
+                            )
+                        }
                     }
                 }
             }

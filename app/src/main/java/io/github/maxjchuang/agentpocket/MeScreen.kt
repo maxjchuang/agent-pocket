@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -447,6 +450,9 @@ private fun LockImageCard(app: AppState) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    var pwSet by remember { mutableStateOf(app.store.hostPassword().isNotBlank()) }
+    var showPw by remember { mutableStateOf(false) }
+    var pwText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { app.server?.let { runCatching { HostGuard.sync(it) } } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -474,6 +480,16 @@ private fun LockImageCard(app: AppState) {
                 fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Row(
+            Modifier.fillMaxWidth().clickable { pwText = ""; showPw = true }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("宿主机锁屏密码", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Text(
+                if (pwSet) "已设置 · 点击修改 ›" else "未设置 · 点击填写 ›",
+                fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (HostGuard.customImage) {
             Text(
                 "恢复默认", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -483,9 +499,30 @@ private fun LockImageCard(app: AppState) {
             )
         }
         Text(
-            "进入串流后宿主机的主屏会显示这张图片（类似锁屏），手机上的串流不受影响；在手机上验证指纹可移除宿主机遮罩。默认是深色时钟画面。",
+            "进入串流后宿主机的主屏会显示这张图片（类似锁屏），手机上的串流不受影响。默认是深色时钟画面。",
             fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    if (showPw) {
+        AlertDialog(
+            onDismissRequest = { showPw = false },
+            title = { Text("宿主机锁屏密码", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = pwText, onValueChange = { pwText = it },
+                        placeholder = { Text("macOS 登录密码", fontSize = 13.sp) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("真正锁屏时，手机指纹通过后 App 会在登录窗口自动输入这个密码。仅保存在本机 App 私有存储。", fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 6.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { app.store.setHostPassword(pwText); pwSet = pwText.isNotBlank(); pwText = ""; showPw = false; app.showToast(if (pwSet) "已保存宿主机锁屏密码" else "已清除宿主机锁屏密码") }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { showPw = false }) { Text("取消") } },
         )
     }
 }

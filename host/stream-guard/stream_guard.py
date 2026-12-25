@@ -6,7 +6,7 @@ lock          重新加上锁屏遮罩
 restore       还原原始显示配置并移除遮罩
 status        打印状态 JSON
 """
-import json, os, re, signal, subprocess, sys, time
+import base64, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -14,6 +14,7 @@ BASE = HOME / ".agent-pocket"
 STATE = BASE / "stream-guard-state.json"
 PIDFILE = BASE / "stream-guard-overlay.pid"
 OVERLAY = BASE / "stream-guard-overlay"
+HOSTCTL = BASE / "stream-guard-hostctl"
 DP = "/opt/homebrew/bin/displayplacer"
 LOG = BASE / "stream-guard.log"
 
@@ -252,11 +253,39 @@ def cmd_clear_image():
     return cmd_reload_overlay()
 
 
+def host_locked():
+    try:
+        out = subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout
+        return bool(json.loads(out.strip().splitlines()[-1]).get("locked", False))
+    except Exception:
+        return False
+
+
+def cmd_unlock_host(b64):
+    """真正解锁 macOS 登录窗口：指纹已在手机通过；这里用已保存的宿主机密码通过 CGEvent 输入密码。"""
+    try:
+        pw = base64.b64decode(b64)
+    except Exception:
+        print(json.dumps({"ok": False, "error": "bad password encoding"})); return 1
+    try:
+        r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=20)
+        out = (r.stdout or b"").decode("utf-8", "ignore").strip().splitlines()
+        if out:
+            try:
+                j = json.loads(out[-1]); j["hostLocked"] = host_locked(); print(json.dumps(j)); return 0 if j.get("ok") else 1
+            except Exception:
+                pass
+        print(json.dumps({"ok": not host_locked(), "locked": host_locked(), "hostLocked": host_locked()})); return 0
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)})); return 1
+
+
 def cmd_status():
     st = load_state() or {}
     print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
                       "resolution": st.get("target"), "want": st.get("want"),
-                      "customImage": (BASE / "stream-guard-lock-image.jpg").exists()}))
+                      "customImage": (BASE / "stream-guard-lock-image.jpg").exists(),
+                      "hostLocked": host_locked()}))
 
 
 def main():
@@ -270,6 +299,7 @@ def main():
     if a[0] == "lock": return cmd_lock()
     if a[0] == "status": return cmd_status()
     if a[0] == "reload-overlay": return cmd_reload_overlay()
+    if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
     if a[0] == "clear-image": return cmd_clear_image()
     print(__doc__); return 2
 

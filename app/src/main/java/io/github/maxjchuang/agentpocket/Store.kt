@@ -196,6 +196,10 @@ class Store(context: Context) {
     fun agent(): String = prefs.getString("agent", "codex") ?: "codex"
     fun setAgent(v: String) { prefs.edit().putString("agent", v).apply() }
 
+    /** 宿主机的 macOS 登录密码，用于手机指纹验证通过后在登录窗口自动输入解锁。仅存本机私有 SharedPreferences。 */
+    fun hostPassword(): String = prefs.getString("host_password", "") ?: ""
+    fun setHostPassword(v: String) { prefs.edit().putString("host_password", v).apply() }
+
     /** Moonlight 配对得到的 Sunshine 服务器证书（base64 的 X.509）。 */
     fun mlCert(base: String): String? = prefs.getString("ml_cert_$base", null)
     fun setMlCert(base: String, v: String) { prefs.edit().putString("ml_cert_$base", v).apply() }
