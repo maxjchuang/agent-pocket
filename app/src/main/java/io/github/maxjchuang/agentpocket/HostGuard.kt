@@ -129,7 +129,10 @@ object HostGuard {
     suspend fun restore(server: Server?) {
         val s = server ?: return
         try {
-            val out = sh(s, "restore", 55_000)
+            val pw = StoreHolder.store?.hostPassword().orEmpty()
+            val arg = if (pw.isBlank()) "restore" else "restore " +
+                Base64.encodeToString(pw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val out = sh(s, arg, 55_000)
             lastJson(out)?.let { hostLocked = it.optBoolean("hostLocked", hostLocked) }
         } catch (e: Exception) {
             error = e.message ?: "还原宿主机显示失败"

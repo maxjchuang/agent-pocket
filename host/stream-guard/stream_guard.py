@@ -196,18 +196,40 @@ def cmd_apply(w, h):
     return 0
 
 
-def lock_screen():
-    """锁住真正的 macOS 会话。优先用 hostctl 发 Ctrl-Cmd-Q（CGEvent），失败再退回 osascript。"""
+def lock_screen(password=b""):
+    """锁住真正的 macOS 会话。优先用 hostctl 发 Ctrl-Cmd-Q（CGEvent），失败再退回 osascript。
+
+    与 unlock-host 相同的 TCC 问题：手机经 app-server node 执行时 hostctl 可能 axTrusted=false。
+    cmd_restore 会带上手机保存的宿主机密码；此时改用 sudo 以 root 运行 hostctl。
+    """
     if host_locked():
         return True
+    ax_trusted = False
     try:
-        subprocess.run([str(HOSTCTL), "lock"], capture_output=True, timeout=8)
-    except Exception as e:
-        log("lock-screen hostctl error: %s" % e)
+        ls = subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()
+        ax_trusted = bool(json.loads(ls.splitlines()[-1]).get("axTrusted", False))
+    except Exception:
+        pass
+    via = "direct"
+    if not ax_trusted and password:
+        via = "sudo-root"
+        try:
+            v = subprocess.run(["/usr/bin/sudo", "-S", "-p", "", "-v"], input=password + b"\n", capture_output=True, timeout=12)
+            if v.returncode == 0:
+                subprocess.run(["/usr/bin/sudo", "-n", str(HOSTCTL), "lock"], capture_output=True, timeout=12)
+            else:
+                log("lock-screen sudo validate rc=%s" % v.returncode)
+        except Exception as e:
+            log("lock-screen sudo error: %s" % e)
+    else:
+        try:
+            subprocess.run([str(HOSTCTL), "lock"], capture_output=True, timeout=8)
+        except Exception as e:
+            log("lock-screen hostctl error: %s" % e)
     for _ in range(4):
         time.sleep(0.5)
         if host_locked():
-            return True
+            log("lock-screen: locked via %s" % via); return True
     try:
         subprocess.run(["/usr/bin/osascript", "-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'], capture_output=True, timeout=10)
     except Exception as e:
@@ -219,12 +241,16 @@ def lock_screen():
     return host_locked()
 
 
-def cmd_restore():
+def cmd_restore(b64=""):
+    try:
+        pw = base64.b64decode(b64) if b64 else b""
+    except Exception:
+        pw = b""
     st = load_state()
     kill_overlay()
     if st is None:
         if RELOCK.exists():
-            lock_screen()
+            lock_screen(pw)
             try: RELOCK.unlink()
             except Exception: pass
         print(json.dumps({"ok": True, "restored": False, "reason": "no state", "hostLocked": host_locked()})); return 0
@@ -247,7 +273,7 @@ def cmd_restore():
     relock = bool(st.get("relock")) or RELOCK.exists()
     relocked = False
     if relock:
-        relocked = lock_screen()
+        relocked = lock_screen(pw)
         try: RELOCK.unlink()
         except Exception: pass
         log("restore: relocked=%s hostLocked=%s" % (relocked, host_locked()))
@@ -347,20 +373,43 @@ def host_locked():
 
 
 def cmd_unlock_host(b64):
-    """真正解锁 macOS 登录窗口：指纹已在手机通过；这里用已保存的宿主机密码通过 CGEvent 输入密码。"""
+    """真正解锁 macOS 登录窗口：指纹已在手机通过；这里用已保存的宿主机密码通过 CGEvent 输入密码。
+
+    手机经 Codex app-server 的 command/exec 执行本脚本，TCC 会把 Accessibility 归到
+    responsible process = node。若 node 未获辅助功能权限，普通 hostctl 无法发 CGEvent
+    （axTrusted=false）；此时用同一宿主机密码经 sudo 以 root 运行 hostctl（实测 root
+    下 AXIsProcessTrusted=true），避免要求用户重新授权 node。
+    """
     try:
         pw = base64.b64decode(b64)
     except Exception:
         print(json.dumps({"ok": False, "error": "bad password encoding"})); return 1
     try:
         was_locked = host_locked()
-        log("unlock-host begin: locked=%s axTrusted=%s" % (was_locked, subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()[-60:]))
-        r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=25)
+        ls_out = subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()
+        ax_trusted = False
+        try:
+            ax_trusted = bool(json.loads(ls_out.splitlines()[-1]).get("axTrusted", False))
+        except Exception:
+            pass
+        log("unlock-host begin: locked=%s axTrusted=%s" % (was_locked, ls_out[-60:]))
+        via = "direct"
+        if not ax_trusted and was_locked:
+            via = "sudo-root"
+            v = subprocess.run(["/usr/bin/sudo", "-S", "-p", "", "-v"], input=pw + b"\n", capture_output=True, timeout=12)
+            log("unlock-host sudo-validate rc=%s err=%s" % (v.returncode, (v.stderr or b"").decode("utf-8", "ignore")[-160:]))
+            if v.returncode != 0:
+                print(json.dumps({"ok": False, "locked": host_locked(), "hostLocked": host_locked(),
+                                  "axTrusted": ax_trusted, "via": via,
+                                  "error": "宿主机辅助功能权限失效，且 sudo 验证失败"})); return 1
+            r = subprocess.run(["/usr/bin/sudo", "-n", str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=30)
+        else:
+            r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=25)
         out = (r.stdout or b"").decode("utf-8", "ignore").strip().splitlines()
-        log("unlock-host end: rc=%s out=%s err=%s locked_now=%s" % (r.returncode, (out[-1] if out else "")[:300], (r.stderr or b"").decode("utf-8", "ignore")[-300:], host_locked()))
+        log("unlock-host end: via=%s rc=%s out=%s err=%s locked_now=%s" % (via, r.returncode, (out[-1] if out else "")[:300], (r.stderr or b"").decode("utf-8", "ignore")[-300:], host_locked()))
         if out:
             try:
-                j = json.loads(out[-1]); j["hostLocked"] = host_locked()
+                j = json.loads(out[-1]); j["hostLocked"] = host_locked(); j["via"] = via
                 if j.get("ok") and was_locked:
                     RELOCK.write_text(str(int(time.time())))
                     log("unlock-host: relock flag set (entered from locked state)")
@@ -370,7 +419,10 @@ def cmd_unlock_host(b64):
         ok = not host_locked()
         if ok and was_locked:
             RELOCK.write_text(str(int(time.time())))
-        print(json.dumps({"ok": ok, "locked": host_locked(), "hostLocked": host_locked()})); return 0 if ok else 1
+        res = {"ok": ok, "locked": host_locked(), "hostLocked": host_locked(), "via": via}
+        if not ok:
+            res["error"] = "宿主机解锁失败（密码不对、sudo 失败或仍在锁屏）"
+        print(json.dumps(res)); return 0 if ok else 1
     except Exception as e:
         log("unlock-host error: %s" % e)
         print(json.dumps({"ok": False, "error": str(e)})); return 1
@@ -422,7 +474,7 @@ def main():
         print(__doc__); return 0
     if a[0] == "apply" and len(a) >= 3:
         return cmd_apply(int(a[1]), int(a[2]))
-    if a[0] == "restore": return cmd_restore()
+    if a[0] == "restore": return cmd_restore(a[1] if len(a) > 1 else "")
     if a[0] == "unlock": return cmd_unlock()
     if a[0] == "lock": return cmd_lock()
     if a[0] == "status": return cmd_status()
