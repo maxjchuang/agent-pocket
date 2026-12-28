@@ -573,6 +573,13 @@ private fun UserBubble(app: AppState, e: TranscriptEntry) {
                         Text(e.text, fontSize = 14.5.sp, lineHeight = 22.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
+                if (e.files.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        e.files.forEach { name ->
+                            Text("📎 $name", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 if (e.images.isNotEmpty()) {
                     UserImages(app, e.images)
                 }

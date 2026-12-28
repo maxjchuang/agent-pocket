@@ -517,6 +517,31 @@ object AppServerApi {
         return sb.toString()
     }
 
+    /** Codex 会把附件说明拼进 userMessage 文本；界面只显示真正的 My request，附件用图片/文件 chip 展示。 */
+    private fun cleanUserText(text: String): String {
+        val marker = "## My request:"
+        val idx = text.indexOf(marker)
+        if (idx >= 0 && text.contains("# Files mentioned by the user:")) {
+            return text.substring(idx + marker.length).trim()
+        }
+        return text
+    }
+
+    private fun userFileMentions(text: String): List<String> {
+        val marker = text.indexOf("## My request:")
+        val head = if (marker >= 0) text.substring(0, marker) else return emptyList()
+        val out = ArrayList<String>()
+        val re = Regex("^## (.+?): (.+)$")
+        for (line in head.lines()) {
+            val m = re.matchEntire(line.trim()) ?: continue
+            val name = m.groupValues[1].trim()
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif") continue
+            if (name.isNotBlank()) out.add(name)
+        }
+        return out
+    }
+
     private fun changesOfFileChange(item: JSONObject): Changes? {
         val arr = item.optJSONArray("changes") ?: return null
         val files = ArrayList<FileChange>()
@@ -604,7 +629,9 @@ object AppServerApi {
             val it = items.optJSONObject(i) ?: continue
             when (it.str("type")) {
                 "userMessage" -> {
-                    val text = contentText(it.optJSONArray("content"))
+                    val rawText = contentText(it.optJSONArray("content"))
+                    val text = cleanUserText(rawText)
+                    val files = userFileMentions(rawText)
                     val imgs = ArrayList<String>()
                     val c = it.optJSONArray("content")
                     if (c != null) for (j in 0 until c.length()) {
@@ -625,7 +652,7 @@ object AppServerApi {
                     if (text.isNotBlank() || imgs.isNotEmpty()) {
                         val ms = it.long("startedAtMs")
                         users.add(TranscriptEntry(role = "user", at = if (ms > 0) ms / 1000.0 else 0.0, text = text,
-                            images = imgs, id = it.str("id").ifBlank { null }))
+                            images = imgs, files = files, id = it.str("id").ifBlank { null }))
                     }
                 }
                 "agentMessage" -> {

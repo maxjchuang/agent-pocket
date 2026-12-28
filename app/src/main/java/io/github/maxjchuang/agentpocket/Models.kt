@@ -118,6 +118,7 @@ data class TranscriptEntry(
     val id: String? = null,
     val questions: List<Question> = emptyList(),
     val images: List<String> = emptyList(),
+    val files: List<String> = emptyList(),
     val durationMs: Long? = null,
     val count: Int = 0,
     val entries: List<WorkEntry> = emptyList(),
