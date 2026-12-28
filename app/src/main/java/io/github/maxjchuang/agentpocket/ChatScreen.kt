@@ -561,6 +561,9 @@ private fun AgentBlock(app: AppState, e: TranscriptEntry) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (e.text.isNotBlank()) {
             MarkdownView(e.text)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                CopyButton(e.text)
+            }
         }
         e.changes?.let { ChangesCard(app, it) }
     }
@@ -613,15 +616,76 @@ private fun WorkBlock(app: AppState, e: TranscriptEntry) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 e.entries.forEach { w ->
-                    when (w.role) {
-                        "action" -> ActionRow(w.label, w.text, w.count)
-                        else -> if (w.text.isNotBlank()) MarkdownView(w.text, compact = true)
-                    }
-                    w.changes?.let { ChangesCard(app, it) }
+                    WorkEntryView(w)
                 }
             }
         }
         e.changes?.let { ChangesCard(app, it) }
+    }
+}
+
+private fun workStatusLabel(status: String): String = when (status) {
+    "completed" -> "完成"
+    "failed" -> "失败"
+    "inProgress" -> "运行中"
+    else -> ""
+}
+
+/** 过程里的单条工具/思考：工具行可展开看命令、输出、退出码；思考/计划按 Markdown 显示。 */
+@Composable
+private fun WorkEntryView(w: WorkEntry) {
+    val cs = MaterialTheme.colorScheme
+    if (w.role == "text") {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (w.label.isNotBlank()) Text(w.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
+            if (w.text.isNotBlank()) MarkdownView(w.text, compact = true)
+        }
+        return
+    }
+    val hasDetail = w.output.isNotBlank() || w.exitCode != null
+    var open by rememberSaveable(w.at, w.label, w.text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = hasDetail) { open = !open }.padding(vertical = 3.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(if (hasDetail) (if (open) "▾" else "▸") else "•", fontSize = 13.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp))
+            Spacer(Modifier.width(6.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(w.label.ifBlank { "工具" }, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                    val st = workStatusLabel(w.status)
+                    if (st.isNotBlank()) Text(" · $st", fontSize = 11.sp, color = if (w.status == "failed") StateColors.failed else cs.onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    w.durationMs?.let { Text(formatDuration(it), fontSize = 10.5.sp, color = cs.onSurfaceVariant) }
+                }
+                if (w.text.isNotBlank()) {
+                    Text(
+                        w.text,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = cs.onSurfaceVariant,
+                        maxLines = if (open) 4 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (!open && w.exitCode != null) {
+                    Text("退出码 ${w.exitCode}", fontSize = 10.5.sp, color = if (w.exitCode == 0) cs.onSurfaceVariant else StateColors.failed, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+        if (open) {
+            Column(Modifier.padding(start = 19.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (w.text.isNotBlank()) CodeBlock(w.text, lang = "命令", compact = true)
+                if (w.output.isNotBlank()) CodeBlock(w.output, lang = "输出", compact = true)
+                if (w.exitCode != null) {
+                    Text("退出码 ${w.exitCode}", fontSize = 10.5.sp, color = if (w.exitCode == 0) cs.onSurfaceVariant else StateColors.failed)
+                }
+            }
+        }
     }
 }
 

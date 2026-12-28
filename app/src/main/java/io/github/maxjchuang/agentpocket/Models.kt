@@ -103,6 +103,10 @@ data class WorkEntry(
     val count: Int = 1,
     val at: Double = 0.0,
     val changes: Changes? = null,
+    val output: String = "",
+    val status: String = "",
+    val exitCode: Int? = null,
+    val durationMs: Long? = null,
 )
 
 data class TranscriptEntry(

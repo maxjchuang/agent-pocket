@@ -550,17 +550,29 @@ object AppServerApi {
                 WorkEntry(role = "text", label = "思考", text = text, at = at)
             }
             "commandExecution" -> {
-                val label = when (item.str("status")) {
+                val st = item.str("status")
+                val label = when (st) {
                     "inProgress" -> "运行中"
                     "failed" -> "运行失败"
                     else -> "运行"
                 }
-                WorkEntry(role = "action", label = label, text = item.str("command"), at = at)
+                val exit = item.opt("exitCode")?.let { if (it == JSONObject.NULL) null else (it as? Number)?.toInt() }
+                WorkEntry(
+                    role = "action", label = label, text = item.str("command"), at = at,
+                    output = item.str("aggregatedOutput"), status = st,
+                    exitCode = exit, durationMs = item.longOrNull("durationMs"),
+                )
             }
             "mcpToolCall" -> {
                 val lbl = (item.str("server") + "/" + item.str("tool")).trim('/')
                 val args = item.opt("arguments")?.toString() ?: ""
-                WorkEntry(role = "action", label = lbl.ifBlank { "工具" }, text = args.take(200), at = at)
+                val result = item.optJSONObject("result")?.let { arrayText(it.optJSONArray("content")) } ?: ""
+                val err = item.opt("error")?.let { if (it == JSONObject.NULL) "" else it.toString() } ?: ""
+                val output = listOf(result, err).filter { it.isNotBlank() }.joinToString("\n")
+                WorkEntry(
+                    role = "action", label = lbl.ifBlank { "工具" }, text = args.take(400), at = at,
+                    output = output, status = item.str("status"), durationMs = item.longOrNull("durationMs"),
+                )
             }
             "webSearch" -> WorkEntry(role = "action", label = "搜索", text = item.str("query"), at = at)
             "imageView" -> WorkEntry(role = "action", label = "看图", text = item.str("path"), at = at)

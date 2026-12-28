@@ -1,11 +1,18 @@
 package io.github.maxjchuang.agentpocket
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -15,8 +22,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -31,9 +46,10 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
-/* ───────────────────────── 轻量 Markdown：只覆盖 Codex 回复里常见的写法 ─────────────────────────
-   标题 / 段落 / 列表 / 引用 / 围栏代码 / 表格 / 行内 **粗体** `代码` [链接](url)                */
+/* ───────────────────────── Markdown：覆盖回复里常见的写法 ─────────────────────────
+   标题 / 段落 / 列表 / 引用 / 围栏代码（语言 + 复制 + 轻量高亮）/ 表格 / 行内样式 / 链接 */
 
 sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -62,12 +78,17 @@ fun parseMarkdown(src: String): List<MdBlock> {
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trim()
-        if (trimmed.startsWith("```")) {
+        val fence = when {
+            trimmed.startsWith("```") -> "```"
+            trimmed.startsWith("~~~") -> "~~~"
+            else -> ""
+        }
+        if (fence.isNotEmpty()) {
             flushPara()
-            val lang = trimmed.removePrefix("```").trim()
+            val lang = trimmed.removePrefix(fence).trim()
             val code = StringBuilder()
             i++
-            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+            while (i < lines.size && !lines[i].trim().startsWith(fence)) {
                 code.append(lines[i]).append("\n")
                 i++
             }
@@ -96,7 +117,8 @@ fun parseMarkdown(src: String): List<MdBlock> {
             flushPara()
             val quote = StringBuilder()
             while (i < lines.size && lines[i].trim().startsWith(">")) {
-                quote.append(lines[i].trim().removePrefix(">").trim()).append(" ")
+                if (quote.isNotEmpty()) quote.append("\n")
+                quote.append(lines[i].trim().removePrefix(">").trim())
                 i++
             }
             out.add(MdBlock.Quote(quote.toString().trim()))
@@ -143,13 +165,37 @@ private fun inlineString(
     return buildAnnotatedString {
         var i = 0
         val n = text.length
-        fun appendPlain(s: String) { append(s) }
         while (i < n) {
-            // **bold**
-            if (text.startsWith("**", i)) {
-                val end = text.indexOf("**", i + 2)
+            // ![alt](url) — 先于普通链接判断，避免被当成 [alt](url)
+            if (text.startsWith("![", i)) {
+                val close = text.indexOf("](", i)
+                if (close > i) {
+                    val end = text.indexOf(')', close + 2)
+                    if (end > close) {
+                        val alt = text.substring(i + 2, close)
+                        append(if (alt.isBlank()) "［图片］" else "［图片：$alt］")
+                        i = end + 1
+                        continue
+                    }
+                }
+            }
+            // **bold** / __bold__
+            if (text.startsWith("**", i) || text.startsWith("__", i)) {
+                val mark = text.substring(i, i + 2)
+                val end = text.indexOf(mark, i + 2)
                 if (end > i + 2) {
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = color)) {
+                        append(text.substring(i + 2, end))
+                    }
+                    i = end + 2
+                    continue
+                }
+            }
+            // ~~strike~~
+            if (text.startsWith("~~", i)) {
+                val end = text.indexOf("~~", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = color)) {
                         append(text.substring(i + 2, end))
                     }
                     i = end + 2
@@ -187,20 +233,19 @@ private fun inlineString(
                     }
                 }
             }
-            // 图片 ![alt](url) → 只显示 alt，避免在手机里拉远程图
-            if (text.startsWith("![", i)) {
-                val close = text.indexOf("](", i)
-                if (close > i) {
-                    val end = text.indexOf(')', close + 2)
-                    if (end > close) {
-                        val alt = text.substring(i + 2, close)
-                        append(if (alt.isBlank()) "［图片］" else "［图片：$alt］")
-                        i = end + 1
-                        continue
+            // *italic* / _italic_
+            if ((text[i] == '*' || text[i] == '_') && (i + 1 >= n || text[i + 1] != text[i])) {
+                val mark = text[i]
+                val end = text.indexOf(mark, i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = color)) {
+                        append(text.substring(i + 1, end))
                     }
+                    i = end + 1
+                    continue
                 }
             }
-            appendPlain(text[i].toString())
+            append(text[i].toString())
             i++
         }
     }
@@ -215,6 +260,117 @@ fun InlineMarkdown(text: String, style: TextStyle, color: Color = MaterialTheme.
         color = color,
         modifier = modifier,
     )
+}
+
+/** 小号复制按钮；用于整条消息、代码块等。 */
+@Composable
+fun CopyButton(text: String, label: String = "复制", modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1200)
+            copied = false
+        }
+    }
+    val cs = MaterialTheme.colorScheme
+    Text(
+        if (copied) "已复制" else label,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        color = if (copied) StateColors.done else cs.onSurfaceVariant,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).clickable {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("agent-pocket", text))
+            copied = true
+        }.padding(horizontal = 6.dp, vertical = 4.dp),
+    )
+}
+
+private val CODE_TOKEN = Regex(
+    """(?m)(//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b(?:fun|val|var|if|else|when|for|while|return|class|object|import|package|try|catch|finally|throw|new|const|let|async|await|function|def|from|True|False|None|null|true|false|public|private|static|void|int|string|bool)\b)"""
+)
+
+private fun highlightCode(code: String): AnnotatedString {
+    return buildAnnotatedString {
+        var last = 0
+        for (m in CODE_TOKEN.findAll(code)) {
+            append(code.substring(last, m.range.first))
+            val tok = m.value
+            val c = when {
+                tok.startsWith("//") || tok.startsWith("#") -> Color(0xFF7A818C)
+                tok.startsWith("\"") || tok.startsWith("'") -> Color(0xFF6AAB73)
+                tok[0].isDigit() -> Color(0xFFB180D7)
+                else -> Color(0xFF7EA6F5)
+            }
+            withStyle(SpanStyle(color = c)) { append(tok) }
+            last = m.range.last + 1
+        }
+        append(code.substring(last))
+    }
+}
+
+@Composable
+fun CodeBlock(code: String, lang: String = "", compact: Boolean = false, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceVariant, modifier = modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    lang.ifBlank { "code" },
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.weight(1f),
+                )
+                CopyButton(code, label = "复制")
+            }
+            SelectionContainer {
+                Text(
+                    highlightCode(code),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = if (compact) 11.5.sp else 12.sp,
+                    lineHeight = 18.sp,
+                    color = cs.onSurface,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(rows: List<List<String>>, compact: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val cols = rows.maxOfOrNull { it.size } ?: 0
+    if (cols == 0) return
+    val cellWidth = if (compact) 128.dp else 144.dp
+    Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.horizontalScroll(rememberScrollState())) {
+            Column {
+                rows.forEachIndexed { ri, row ->
+                    Row(Modifier.background(if (ri == 0) cs.surface else Color.Transparent)) {
+                        for (ci in 0 until cols) {
+                            Text(
+                                inlineString(row.getOrElse(ci) { "" }, cs.onSurface, cs.surfaceVariant, cs.primary),
+                                fontSize = if (compact) 12.sp else 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = if (ri == 0) FontWeight.Bold else FontWeight.Normal,
+                                color = cs.onSurface,
+                                modifier = Modifier.width(cellWidth).padding(horizontal = 9.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    if (ri < rows.lastIndex) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(cs.outlineVariant.copy(alpha = 0.6f)))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -241,22 +397,7 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
                         color = cs.onSurface,
                     )
                 }
-                is MdBlock.Code -> Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = cs.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    SelectionContainer {
-                        Text(
-                            block.code,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = cs.onSurface,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
-                        )
-                    }
-                }
+                is MdBlock.Code -> CodeBlock(block.code, block.lang, compact = compact)
                 is MdBlock.ListItem -> Row(Modifier.padding(start = (block.indent * 14).dp)) {
                     Text(block.marker, fontSize = bodySize, lineHeight = lineHeight, color = cs.onSurfaceVariant, modifier = Modifier.width(22.dp))
                     Text(
@@ -278,18 +419,7 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
                         color = cs.onSurfaceVariant,
                     )
                 }
-                is MdBlock.Table -> Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                    SelectionContainer {
-                        Text(
-                            block.rows.joinToString("\n") { row -> row.joinToString("  │  ") },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 17.sp,
-                            color = cs.onSurface,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
-                        )
-                    }
-                }
+                is MdBlock.Table -> MarkdownTable(block.rows, compact)
                 MdBlock.Rule -> Surface(Modifier.fillMaxWidth().padding(vertical = 4.dp), color = cs.outlineVariant) { Spacer(Modifier.fillMaxWidth().padding(top = 1.dp)) }
             }
         }

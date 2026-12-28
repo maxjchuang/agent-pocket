@@ -43,10 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +73,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val project = ses?.project ?: ""
     val hostName = app.server?.displayName ?: ""
     val messages = conv?.messages ?: emptyList()
-    val visible = messages.filter { it.role != "thought" }
+    val visible = messages
     val pending = conv?.pending ?: emptyList()
     val running = conv?.running == true
     val listState = rememberLazyListState()
@@ -228,12 +230,12 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                                 .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
                         )
                     }
-                    "tool" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("›", fontSize = 12.5.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(5.dp))
-                        Text(m.text, fontSize = 12.5.sp, fontWeight = FontWeight(600), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    "thought" -> DshThoughtBlock(m)
+                    "tool" -> DshToolCard(m)
+                    else -> Column {
+                        MarkdownView(m.text)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { CopyButton(m.text) }
                     }
-                    else -> MarkdownView(m.text)
                 }
             }
             itemsIndexed(pending, key = { i, p -> "perm-$i-${p.requestId}" }) { _, p -> DshPermissionCard(p) }
@@ -241,6 +243,53 @@ fun DshChatScreen(app: AppState, sessionId: String) {
             Dsh.error?.let { e ->
                 if (!Dsh.connected) item(key = "errdsh") { ErrorBanner("DeepSeek Harness：$e") }
             }
+        }
+    }
+}
+
+@Composable
+private fun DshThoughtBlock(m: DshMessage) {
+    var open by rememberSaveable(m.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = !open }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("›", fontSize = 13.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.rotate(if (open) 90f else 0f))
+            Spacer(Modifier.width(5.dp))
+            Text("思考", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open && m.text.isNotBlank()) {
+            MarkdownView(m.text, compact = true, modifier = Modifier.padding(start = 17.dp, top = 3.dp))
+        }
+    }
+}
+
+@Composable
+private fun DshToolCard(m: DshMessage) {
+    val cs = MaterialTheme.colorScheme
+    var open by rememberSaveable(m.id) { mutableStateOf(false) }
+    val hasDetail = m.detail.isNotBlank()
+    val status = when (m.status) {
+        "completed" -> "完成"
+        "failed" -> "失败"
+        "in_progress" -> "运行中"
+        else -> ""
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant.copy(alpha = 0.55f))
+            .clickable(enabled = hasDetail) { open = !open }.padding(horizontal = 10.dp, vertical = 7.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("›", fontSize = 12.5.sp, fontWeight = FontWeight(700), color = cs.onSurfaceVariant, modifier = Modifier.rotate(if (open) 90f else 0f))
+            Spacer(Modifier.width(5.dp))
+            Text(m.text.ifBlank { "工具" }, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (status.isNotBlank()) {
+                Text(status, fontSize = 11.sp, color = if (m.status == "failed") StateColors.failed else cs.onSurfaceVariant)
+            }
+        }
+        if (open && hasDetail) {
+            CodeBlock(m.detail, lang = "工具详情", compact = true, modifier = Modifier.padding(top = 5.dp))
         }
     }
 }

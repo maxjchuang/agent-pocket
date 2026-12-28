@@ -29,6 +29,8 @@ data class DshMessage(
     val role: String,          // user / agent / thought / tool
     val text: String,
     val kind: String = "text",
+    val detail: String = "",
+    val status: String = "",
 )
 
 data class DshPermission(
@@ -386,21 +388,32 @@ object Dsh {
             if (ev.optBoolean("ok", false)) {
                 val arr = ev.optJSONArray("messages") ?: JSONArray()
                 val existing = convs[sessionId]?.messages ?: emptyList()
-                val seen = existing.map { it.id }.toMutableSet()
-                val add = ArrayList<DshMessage>()
+                val cur = existing.toMutableList()
+                var changed = false
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optString("id", "")
                     val text = o.optString("text", "")
-                    if (id.isEmpty() || text.isEmpty() || !seen.add(id)) continue
-                    add.add(DshMessage(id, o.optString("role", "agent"), text))
+                    if (id.isEmpty() || text.isEmpty()) continue
+                    val detail = o.optString("detail", "")
+                    val status = o.optString("status", "")
+                    val idx = cur.indexOfLast { it.id == id }
+                    if (idx >= 0) {
+                        val old = cur[idx]
+                        val next = old.copy(text = text.ifBlank { old.text },
+                            detail = detail.ifBlank { old.detail }, status = status.ifBlank { old.status })
+                        if (next != old) { cur[idx] = next; changed = true }
+                    } else {
+                        cur.add(DshMessage(id, o.optString("role", "agent"), text, detail = detail, status = status))
+                        changed = true
+                    }
                 }
-                if (add.isNotEmpty()) {
-                    updateConv(sessionId) { it.copy(messages = it.messages + add) }
+                if (changed) {
+                    updateConv(sessionId) { it.copy(messages = cur) }
                     sawActivity = true
                 }
-                val cur = ev.optLong("cursor", after)
-                if (cur > after) after = cur
+                val curSeq = ev.optLong("cursor", after)
+                if (curSeq > after) after = curSeq
             }
             val st = HostGuard.dshState(server, sessionId)
             if (!st.optBoolean("ok", false)) {
@@ -531,9 +544,56 @@ object Dsh {
                 val id = up.optString("toolCallId", "")
                 if (id.isEmpty()) return
                 val title = up.optString("title", "工具")
+                val raw = up.opt("rawInput")
+                val detail = if (raw == null || raw == JSONObject.NULL) "" else raw.toString()
                 updateConv(sid) { c ->
-                    if (c.messages.any { it.id == "tool:$id" }) c
-                    else c.copy(messages = c.messages + DshMessage("tool:$id", "tool", title, "tool"))
+                    val key = "tool:$id"
+                    val idx = c.messages.indexOfLast { it.id == key }
+                    if (idx >= 0) {
+                        val msgs = c.messages.toMutableList()
+                        val old = msgs[idx]
+                        msgs[idx] = old.copy(text = title.ifBlank { old.text }, detail = detail.ifBlank { old.detail }, status = up.optString("status", old.status))
+                        c.copy(messages = msgs)
+                    } else {
+                        c.copy(messages = c.messages + DshMessage(key, "tool", title, "tool", detail = detail, status = up.optString("status", "")))
+                    }
+                }
+            }
+            "tool_call_update" -> {
+                val id = up.optString("toolCallId", "")
+                if (id.isEmpty()) return
+                val content = up.optJSONArray("content")
+                val sb = StringBuilder()
+                if (content != null) for (i in 0 until content.length()) {
+                    val c = content.optJSONObject(i) ?: continue
+                    val inner = c.optJSONObject("content") ?: continue
+                    if (inner.optString("type") == "text") {
+                        val text = inner.optString("text", "")
+                        if (text.isNotEmpty()) {
+                            if (sb.isNotEmpty()) sb.append("\n")
+                            sb.append(text)
+                        }
+                    }
+                }
+                val rawOut = up.opt("rawOutput")
+                val detail = sb.toString().ifBlank { if (rawOut == null || rawOut == JSONObject.NULL) "" else rawOut.toString() }
+                val status = up.optString("status", "")
+                val title = up.optString("title", "")
+                updateConv(sid) { c ->
+                    val key = "tool:$id"
+                    val idx = c.messages.indexOfLast { it.id == key }
+                    if (idx >= 0) {
+                        val msgs = c.messages.toMutableList()
+                        val old = msgs[idx]
+                        msgs[idx] = old.copy(
+                            text = title.ifBlank { old.text },
+                            detail = detail.ifBlank { old.detail },
+                            status = status.ifBlank { old.status },
+                        )
+                        c.copy(messages = msgs)
+                    } else if (title.isNotBlank() || detail.isNotBlank()) {
+                        c.copy(messages = c.messages + DshMessage(key, "tool", title.ifBlank { "工具" }, "tool", detail = detail, status = status))
+                    } else c
                 }
             }
             "usage_update" -> {

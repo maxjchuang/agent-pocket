@@ -158,6 +158,7 @@ def events_after(opener, jar, sid, after_seq):
     })
     records = value.get("records") or []
     messages = []
+    tools = {}
     for rec in records:
         if not isinstance(rec, dict) or rec.get("type") != "event":
             continue
@@ -175,8 +176,31 @@ def events_after(opener, jar, sid, after_seq):
         elif typ == "tool/call":
             call_id = data.get("callId") or ""
             name = data.get("name") or "tool"
+            args = data.get("arguments") or ""
+            if not isinstance(args, str):
+                args = json.dumps(args, ensure_ascii=False, indent=2)
             if call_id:
-                messages.append({"id": "tool:" + str(call_id), "role": "tool", "text": str(name)})
+                msg = {"id": "tool:" + str(call_id), "role": "tool", "text": str(name),
+                       "detail": args, "status": "in_progress"}
+                tools[str(call_id)] = msg
+                messages.append(msg)
+        elif typ == "tool/result":
+            m = data.get("message") or {}
+            call_id = m.get("toolCallId") or ""
+            texts = []
+            for part in (m.get("content") or []):
+                if isinstance(part, dict) and part.get("type") == "text":
+                    texts.append(str(part.get("text") or ""))
+            detail = "\n".join(t for t in texts if t)
+            status = "failed" if m.get("isError") is True else "completed"
+            if call_id and str(call_id) in tools:
+                tools[str(call_id)]["detail"] = detail or tools[str(call_id)].get("detail", "")
+                tools[str(call_id)]["status"] = status
+            elif call_id:
+                msg = {"id": "tool:" + str(call_id), "role": "tool", "text": "工具",
+                       "detail": detail, "status": status}
+                tools[str(call_id)] = msg
+                messages.append(msg)
         # user/message is deliberately skipped: the Android app already echoes the
         # optimistic user message, and host-side user events would duplicate it.
     return {"ok": True, "cursor": value.get("cursor"), "messages": messages}
