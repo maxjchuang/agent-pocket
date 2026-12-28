@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -455,6 +456,7 @@ private fun ScreenPane(app: AppState, server: Server) {
     var mode by remember { mutableStateOf("pad") }
     var pairBusy by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
+    var pairRetry by remember { mutableStateOf(0) }
     var fullscreen by remember { mutableStateOf(false) }
     var showKb by remember { mutableStateOf(false) }
     var cfg by remember { mutableStateOf(StoreHolder.store?.mlConfig() ?: MlConfig()) }
@@ -486,6 +488,32 @@ private fun ScreenPane(app: AppState, server: Server) {
         }
     }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
+    // 进入配对状态后自动：Moonlight 发起配对 + 宿主机 helper 把 PIN 提交到 Sunshine 管理页。
+    // 手机端不再需要打开 47990 网页手动输入 PIN。
+    LaunchedEffect(state, MoonlightStream.pin, pairRetry) {
+        if (state != "pairing") return@LaunchedEffect
+        val act = activity ?: return@LaunchedEffect
+        val pinStr = MoonlightStream.pin ?: return@LaunchedEffect
+        pairBusy = true
+        pairError = null
+        try {
+            val submit = async { HostGuard.sunshinePin(server, pinStr) }
+            val e = MoonlightStream.pair(act, server, pinStr)
+            val hj = submit.await()
+            if (e == null) {
+                // 不要在 key 包含 state 的 LaunchedEffect 里直接调 connect：connect 会改 state，
+                // 导致 effect 被取消。用 composition scope 启动连接。
+                scope.launch { MoonlightStream.connect(act, server) }
+            } else {
+                val he = if (!hj.optBoolean("ok", false)) hj.optString("error", "") else ""
+                pairError = if (he.isNotBlank()) "$e（$he）" else e
+            }
+        } catch (e: Exception) {
+            pairError = e.message ?: "自动配对失败"
+        } finally {
+            pairBusy = false
+        }
+    }
     fun beginStreamingFromIdle() {
         val act = activity ?: return
         if (HostGuard.hostLocked) {
@@ -548,24 +576,19 @@ private fun ScreenPane(app: AppState, server: Server) {
                             modifier = Modifier.padding(top = 16.dp, bottom = 10.dp),
                         )
                         Text(
-                            "在电脑的 Sunshine 管理页（http://${server.host}:47990）→ PIN 输入框，输入上面的 PIN 并提交；然后点下面按钮。",
+                            "正在自动把 PIN 提交给电脑上的 Sunshine，完成后会自动连接。",
                             fontSize = 12.5.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         pairError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
-                        Box(
-                            Modifier.padding(top = 14.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
-                                .clickable(enabled = activity != null && !pairBusy) {
-                                    if (activity != null && !pairBusy) {
-                                        pairBusy = true; pairError = null
-                                        scope.launch {
-                                            val e = MoonlightStream.pair(activity, server, MoonlightStream.pin ?: "")
-                                            pairBusy = false
-                                            if (e == null) MoonlightStream.connect(activity, server) else pairError = e
-                                        }
-                                    }
-                                }.padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) { Text(if (pairBusy) "正在配对…" else "已输入 PIN，开始配对", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                        if (pairError != null && !pairBusy) {
+                            Box(
+                                Modifier.padding(top = 14.dp).clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.onSurface)
+                                    .clickable(enabled = activity != null) { pairRetry++ }.padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) { Text("重试自动配对", fontSize = 13.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.surface) }
+                        } else if (pairBusy) {
+                            CircularProgressIndicator(modifier = Modifier.padding(top = 14.dp).size(20.dp), strokeWidth = 2.dp, color = StateColors.running)
+                        }
                         TextButton(onClick = { MoonlightStream.resetIdle() }, enabled = !pairBusy) { Text("取消", fontSize = 12.5.sp) }
                     }
                 }

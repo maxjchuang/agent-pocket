@@ -125,6 +125,13 @@ object HostGuard {
     suspend fun dshCancel(server: Server, sessionId: String): JSONObject =
         dshCall(server, "cancel $sessionId", 20_000)
 
+    /** 自动把 Moonlight PIN 提交给宿主机 Sunshine 管理页（localhost:47990），免去手机打开管理页。 */
+    suspend fun sunshinePin(server: Server, pin: String): JSONObject {
+        val out = sh(server, "sunshine-pin $pin 20", 35_000)
+        return lastJson(out) ?: JSONObject().put("ok", false)
+            .put("error", "Sunshine 自动配对没有响应：${out.takeLast(160)}")
+    }
+
     /** 退出串流：还原显示配置并去掉遮罩。失败不抛出（只记 error）。 */
     suspend fun restore(server: Server?) {
         val s = server ?: return

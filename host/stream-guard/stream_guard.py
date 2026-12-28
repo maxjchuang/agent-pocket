@@ -460,6 +460,74 @@ def cmd_dsh(argv):
         print(json.dumps({"ok": False, "error": "DSH 桌面版发送失败：" + str(e)})); return 1
 
 
+def cmd_sunshine_pin(pin, timeout_s="20"):
+    """把 Moonlight 生成的 PIN 自动提交给本机 Sunshine 管理页（localhost:47990）。
+    这样手机端不用打开 Sunshine 网页，只需等 Moonlight 配对完成。"""
+    import ssl, urllib.request, urllib.error
+    try:
+        cf = HOME / ".config/sunshine/web-ui-credentials.txt"
+        if not cf.exists():
+            raise Exception("找不到 Sunshine 管理页凭据文件 ~/.config/sunshine/web-ui-credentials.txt")
+        username = password = None
+        for line in cf.read_text().splitlines():
+            low = line.strip().lower()
+            if low.startswith("username:"):
+                username = line.split(":", 1)[1].strip()
+            elif low.startswith("password:"):
+                password = line.split(":", 1)[1].strip()
+        if not username or not password:
+            raise Exception("Sunshine 管理页凭据格式不正确")
+        auth = base64.b64encode((username + ":" + password).encode()).decode()
+        ctx = ssl._create_unverified_context()
+        base = "https://127.0.0.1:47990"
+
+        def call(path, method="GET", data=None, token=None):
+            headers = {"Authorization": "Basic " + auth}
+            body = None
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+                if token:
+                    headers["X-CSRF-Token"] = token
+                body = json.dumps(data).encode()
+            req = urllib.request.Request(base + path, data=body, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, context=ctx, timeout=8) as r:
+                    raw = r.read()
+                    return r.status, json.loads(raw.decode() or "{}")
+            except urllib.error.HTTPError as e:
+                raw = e.read()
+                try:
+                    j = json.loads(raw.decode() or "{}")
+                except Exception:
+                    j = {"error": raw.decode("utf-8", "ignore")[:200]}
+                return e.code, j
+
+        deadline = time.time() + float(timeout_s)
+        pairing = None
+        while time.time() < deadline:
+            st, j = call("/api/pin")
+            if st == 200:
+                ps = j.get("pairings") or []
+                if ps:
+                    pairing = ps[0]
+                    break
+            time.sleep(0.35)
+        if pairing is None:
+            print(json.dumps({"ok": False, "error": "Sunshine 没有收到配对请求（请确认 Moonlight 已开始配对）"})); return 1
+        st, tj = call("/api/csrf-token")
+        token = tj.get("csrf_token") if isinstance(tj, dict) else None
+        if not token:
+            print(json.dumps({"ok": False, "error": "Sunshine 没有返回 CSRF token"})); return 1
+        st, rj = call("/api/pin", "POST",
+                      {"pairing_id": pairing.get("id"), "pin": pin, "name": "Agent Pocket"}, token)
+        ok = st == 200 and bool(rj.get("status"))
+        if ok:
+            print(json.dumps({"ok": True, "pairingId": pairing.get("id"), "name": pairing.get("name", "")})); return 0
+        print(json.dumps({"ok": False, "error": "Sunshine 拒绝 PIN 提交：HTTP %s %s" % (st, str(rj)[:160])})); return 1
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": "Sunshine 自动配对失败：" + str(e)})); return 1
+
+
 def cmd_status():
     st = load_state() or {}
     print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
@@ -481,6 +549,7 @@ def main():
     if a[0] == "reload-overlay": return cmd_reload_overlay()
     if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
     if a[0] == "desktop-send" and len(a) >= 3: return cmd_desktop_send(a[1], a[2])
+    if a[0] == "sunshine-pin" and len(a) >= 2: return cmd_sunshine_pin(a[1], a[2] if len(a) >= 3 else "20")
     if a[0] == "dsh-send" and len(a) >= 3: return cmd_dsh(["prompt", a[1], a[2]])
     if a[0] == "dsh-state" and len(a) >= 2: return cmd_dsh(["state", a[1]])
     if a[0] == "dsh-events" and len(a) >= 2: return cmd_dsh(["events", a[1], a[2] if len(a) >= 3 else "0"])
