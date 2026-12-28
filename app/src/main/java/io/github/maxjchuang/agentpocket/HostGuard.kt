@@ -90,6 +90,20 @@ object HostGuard {
         locked = j?.optBoolean("locked", false) ?: false
     }
 
+    /**
+     * 会话已被 Codex 桌面版打开时，app-server 的 thread/resume 会报 active writer。
+     * 改由桌面版的 CDP 调试端口（ChatGPT --remote-debugging-port=9222）在桌面 composer 里提交消息。
+     */
+    suspend fun desktopSend(server: Server, threadId: String, message: String): String {
+        val b64 = Base64.encodeToString(message.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val out = sh(server, "desktop-send $threadId $b64", 60_000)
+        val j = lastJson(out)
+        if (j?.optBoolean("ok", false) != true) {
+            throw Exception(j?.optString("error", "")?.takeIf { it.isNotBlank() } ?: "桌面版发送失败：${out.takeLast(160)}")
+        }
+        return "已发送（经桌面版）"
+    }
+
     /** 退出串流：还原显示配置并去掉遮罩。失败不抛出（只记 error）。 */
     suspend fun restore(server: Server?) {
         val s = server ?: return

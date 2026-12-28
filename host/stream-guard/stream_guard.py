@@ -376,6 +376,23 @@ def cmd_unlock_host(b64):
         print(json.dumps({"ok": False, "error": str(e)})); return 1
 
 
+def cmd_desktop_send(thread_id, b64):
+    """把消息交给已开启调试端口的 ChatGPT 桌面版发送（用于 thread/resume 遇到 active writer 的桌面已打开会话）。"""
+    script = BASE / "codex_desktop_send.mjs"
+    if not script.exists():
+        print(json.dumps({"ok": False, "error": "宿主机缺少 codex_desktop_send.mjs"})); return 1
+    try:
+        import shutil
+        node = shutil.which("node") or "node"
+        r = subprocess.run([node, str(script), thread_id, b64], capture_output=True, text=True, timeout=50)
+        lines = (r.stdout or "").strip().splitlines()
+        if lines:
+            print(lines[-1]); return 0 if r.returncode == 0 else 1
+        print(json.dumps({"ok": False, "error": "桌面版发送脚本无输出：" + (r.stderr or "")[-200:]})); return 1
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": "桌面版发送失败：" + str(e)})); return 1
+
+
 def cmd_status():
     st = load_state() or {}
     print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
@@ -396,6 +413,7 @@ def main():
     if a[0] == "status": return cmd_status()
     if a[0] == "reload-overlay": return cmd_reload_overlay()
     if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
+    if a[0] == "desktop-send" and len(a) >= 3: return cmd_desktop_send(a[1], a[2])
     if a[0] == "clear-image": return cmd_clear_image()
     if a[0] == "image-reset": return cmd_image_reset()
     if a[0] == "image-append" and len(a) >= 2: return cmd_image_append(a[1])

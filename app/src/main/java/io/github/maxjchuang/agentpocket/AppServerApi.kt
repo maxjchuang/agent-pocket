@@ -799,6 +799,16 @@ object AppServerApi {
                 try {
                     AppServer.call(server, "thread/resume", JSONObject().put("threadId", threadId), 60_000)
                 } catch (e: Exception) {
+                    val msg = e.message ?: ""
+                    // Codex 桌面版正打开着这个会话：桌面 app-server 持有 writer，别的 app-server 无法 resume。
+                    // 这种情况改走桌面版自己的 composer（CDP 调试端口）提交；消息仍落在同一个 thread。
+                    if (msg.contains("active writer", true) || msg.contains("thread-store conflict", true)) {
+                        return@withContext try {
+                            HostGuard.desktopSend(server, threadId, message)
+                        } catch (ce: Exception) {
+                            throw AppServerException(ce.message ?: "桌面版发送失败")
+                        }
+                    }
                     throw AppServerException("加载会话失败：${e.message}")
                 }
             }
