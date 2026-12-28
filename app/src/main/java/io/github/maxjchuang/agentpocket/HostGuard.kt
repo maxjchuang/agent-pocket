@@ -94,7 +94,8 @@ object HostGuard {
     suspend fun restore(server: Server?) {
         val s = server ?: return
         try {
-            sh(s, "restore", 45_000)
+            val out = sh(s, "restore", 55_000)
+            lastJson(out)?.let { hostLocked = it.optBoolean("hostLocked", hostLocked) }
         } catch (e: Exception) {
             error = e.message ?: "还原宿主机显示失败"
         } finally {
@@ -121,12 +122,14 @@ object HostGuard {
         busy = true; error = null
         try {
             val b64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
-            sh(server, "rm -f \"\$HOME/.agent-pocket/stream-guard-lock-image.b64\"", 15_000)
+            sh(server, "image-reset", 15_000)
             for (chunk in b64.chunked(48000)) {
-                sh(server, "printf '%s' '$chunk' >> \"\$HOME/.agent-pocket/stream-guard-lock-image.b64\"", 15_000)
+                val a = lastJson(sh(server, "image-append $chunk", 15_000))
+                if (a?.optBoolean("ok", false) != true) throw Exception("上传图片分块失败")
             }
-            sh(server, "python3 -c \"import base64,pathlib; p=pathlib.Path.home()/'.agent-pocket'; (p/'stream-guard-lock-image.jpg').write_bytes(base64.b64decode((p/'stream-guard-lock-image.b64').read_text()))\"", 30_000)
-            if (applied) sh(server, "reload-overlay", 20_000)
+            val j = lastJson(sh(server, "image-finalize", 30_000))
+            if (j?.optBoolean("ok", false) != true) throw Exception(j?.optString("error", "")?.takeIf { it.isNotBlank() } ?: "宿主机图片解码失败")
+            if (j.optBoolean("applied", false)) locked = j.optBoolean("reloaded", locked)
             customImage = true
         } catch (e: Exception) {
             error = e.message ?: "上传锁屏图片失败"

@@ -19,6 +19,29 @@ func main() {
         print(String(data: data, encoding: .utf8)!)
         return
     }
+    if cmd == "lock" {
+        if locked() { print("{\"ok\":true,\"locked\":true,\"already\":true}"); return }
+        // 系统锁屏快捷键 Ctrl-Cmd-Q（US 键位 Q = 12）
+        let src = CGEventSource(stateID: .hidSystemState)
+        if let down = CGEvent(keyboardEventSource: src, virtualKey: 12, keyDown: true) {
+            down.flags = [.maskCommand, .maskControl]
+            down.post(tap: .cghidEventTap)
+        }
+        usleep(40000)
+        if let up = CGEvent(keyboardEventSource: src, virtualKey: 12, keyDown: false) {
+            up.flags = [.maskCommand, .maskControl]
+            up.post(tap: .cghidEventTap)
+        }
+        usleep(900 * 1000)
+        print("{\"ok\":\(locked() ? "true" : "false"),\"locked\":\(locked() ? "true" : "false")}")
+        return
+    }
+    if cmd == "cursor" {
+        let show = args.count > 2 && args[2] == "show"
+        let err = show ? CGDisplayShowCursor(CGMainDisplayID()) : CGDisplayHideCursor(CGMainDisplayID())
+        print("{\"ok\":\(err == .success ? "true" : "false"),\"shown\":\(show ? "true" : "false")}")
+        return
+    }
     if cmd == "unlock" {
         if !locked() { print("{\"ok\":true,\"locked\":false,\"note\":\"already unlocked\"}"); return }
         // 唤醒屏幕并等登录窗口就绪

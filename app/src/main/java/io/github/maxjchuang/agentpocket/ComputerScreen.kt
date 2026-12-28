@@ -67,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -141,7 +142,13 @@ fun ComputerScreen(app: AppState, onOpenDrawer: () -> Unit) {
         )
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (app.compTab == "term") TerminalPane(app, s) else ScreenPane(app, s)
+            // 串流中即使切到「终端」子页，也保留 ScreenPane 及其 SurfaceView，流不断。
+            if (app.compTab == "screen" || MoonlightStream.state != "idle") {
+                Box(Modifier.fillMaxSize().then(if (app.compTab == "screen") Modifier else Modifier.alpha(0f))) {
+                    ScreenPane(app, s)
+                }
+            }
+            if (app.compTab == "term") TerminalPane(app, s)
         }
         ComputerAiBar(app)
     }
@@ -569,7 +576,7 @@ private fun ScreenPane(app: AppState, server: Server) {
                             holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(h: SurfaceHolder) { MoonlightStream.attach(h) }
                                 override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
-                                override fun surfaceDestroyed(h: SurfaceHolder) {}
+                                override fun surfaceDestroyed(h: SurfaceHolder) { MoonlightStream.onSurfaceDestroyed(h) }
                             })
                         }
                     }, modifier = Modifier.fillMaxSize())

@@ -62,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -637,11 +638,20 @@ private fun MainScaffold(app: AppState) {
             },
         ) { inner ->
             Box(Modifier.padding(inner)) {
-                when (app.tab) {
-                    0 -> HomeScreen(app, openDrawer)
-                    1 -> SessionsScreen(app, openDrawer)
-                    2 -> ComputerScreen(app, openDrawer)
-                    else -> MeScreen(app)
+                // 串流进行中时，即使切到首页/会话/我的，也让「电脑」页留在组合里（透明且垫在下面），
+                // 这样它的 SurfaceView 不会被销毁，Moonlight 解码与串流保持不断。
+                val keepComputer = app.tab == 2 || MoonlightStream.state != "idle"
+                if (keepComputer) {
+                    Box(
+                        Modifier.fillMaxSize().then(if (app.tab == 2) Modifier else Modifier.alpha(0f)),
+                    ) { ComputerScreen(app, openDrawer) }
+                }
+                if (app.tab != 2) {
+                    when (app.tab) {
+                        0 -> HomeScreen(app, openDrawer)
+                        1 -> SessionsScreen(app, openDrawer)
+                        else -> MeScreen(app)
+                    }
                 }
             }
         }

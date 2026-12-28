@@ -94,6 +94,9 @@ for screen in NSScreen.screens {
     win.orderFrontRegardless()
 }
 
+// 锁屏遮罩期间隐藏宿主机鼠标指针（退出遮罩时由 stream_guard.kill_overlay 调 hostctl cursor show 恢复）
+CGDisplayHideCursor(CGMainDisplayID())
+
 Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
     let now = Date()
     for (i, l) in clocks.enumerated() where i < dates.count {

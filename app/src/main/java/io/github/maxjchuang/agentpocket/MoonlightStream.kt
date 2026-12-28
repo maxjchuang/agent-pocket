@@ -2,8 +2,11 @@ package io.github.maxjchuang.agentpocket
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.PixelFormat
+import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -62,6 +65,13 @@ object MoonlightStream {
     private var surfaceHolder: SurfaceHolder? = null
     private var mainHolder: SurfaceHolder? = null
     private var fullscreenActive = false
+    /** 当前正在接收解码输出的 holder（主 Surface 或全屏 Dialog 的 Surface）。 */
+    private var outputHolder: SurfaceHolder? = null
+    /** Surface 被销毁（切后台/切走页面）时，临时把解码输出接到离屏 ImageReader，流不断。 */
+    private var fallbackReader: ImageReader? = null
+    private var fallbackSurface: Surface? = null
+    private var renderWidth = 1280
+    private var renderHeight = 720
 
     private fun post(block: () -> Unit) = main.post(block)
 
@@ -119,6 +129,8 @@ object MoonlightStream {
             val mc = StoreHolder.store?.mlConfig() ?: MlConfig()
             prefs.width = mc.width
             prefs.height = mc.height
+            renderWidth = prefs.width
+            renderHeight = prefs.height
             prefs.fps = mc.fps
             prefs.bitrate = mc.bitrateKbps
             prefs.videoFormat = when (mc.codec) {
@@ -187,12 +199,16 @@ object MoonlightStream {
         surfaceHolder = holder
         mainHolder = holder
         if (attached) {
-            if (!fullscreenActive) try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {}
+            if (!fullscreenActive) {
+                outputHolder = holder
+                try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {}
+            }
             return
         }
         val dec = decoder ?: return
         val c = conn ?: return
         attached = true
+        outputHolder = holder
         dec.setRenderTarget(holder)
         state = "connecting"
         c.start(NoopAudio(), dec, object : NvConnectionListener {
@@ -232,10 +248,38 @@ object MoonlightStream {
     }
 
     /** 全屏 Dialog 的 Surface 接管渲染；退出时切回主 Surface。 */
-    fun useFullscreenSurface(holder: SurfaceHolder) { fullscreenActive = true; try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {} }
+    fun useFullscreenSurface(holder: SurfaceHolder) { fullscreenActive = true; outputHolder = holder; try { decoder?.switchOutputSurface(holder.surface) } catch (_: Exception) {} }
     fun exitFullscreenSurface() {
         fullscreenActive = false
-        mainHolder?.let { try { decoder?.switchOutputSurface(it.surface) } catch (_: Exception) {} }
+        val m = mainHolder
+        if (m != null && m.surface.isValid) {
+            outputHolder = m
+            try { decoder?.switchOutputSurface(m.surface) } catch (_: Exception) {}
+        } else {
+            switchToFallbackSurface()
+        }
+    }
+
+    /** 一个 SurfaceView 的 Surface 即将销毁（切 tab / 切后台）时调用；在销毁前切到离屏 Surface 保持解码。 */
+    fun onSurfaceDestroyed(holder: SurfaceHolder) {
+        if (outputHolder === holder) switchToFallbackSurface()
+    }
+
+    private fun switchToFallbackSurface() {
+        try {
+            if (fallbackSurface == null) {
+                val reader = ImageReader.newInstance(
+                    renderWidth.coerceAtLeast(2), renderHeight.coerceAtLeast(2), PixelFormat.RGBA_8888, 2,
+                )
+                reader.setOnImageAvailableListener({ r ->
+                    try { r.acquireLatestImage()?.close() } catch (_: Exception) {}
+                }, main)
+                fallbackReader = reader
+                fallbackSurface = reader.surface
+            }
+            outputHolder = null
+            decoder?.switchOutputSurface(fallbackSurface)
+        } catch (_: Exception) {}
     }
 
     /** 键盘：把 UTF-8 文本发到电脑（Moonlight sendUtf8Text）。 */
@@ -286,6 +330,10 @@ object MoonlightStream {
         try { decoder?.stop() } catch (_: Exception) {}
         try { decoder?.cleanup() } catch (_: Exception) {}
         conn = null; decoder = null; activity = null; surfaceHolder = null; mainHolder = null; fullscreenActive = false
+        outputHolder = null
+        try { fallbackReader?.close() } catch (_: Exception) {}
+        fallbackReader = null
+        fallbackSurface = null
     }
 
     private fun encodeCert(c: X509Certificate): String = Base64.encodeToString(c.encoded, Base64.NO_WRAP)

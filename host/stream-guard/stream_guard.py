@@ -17,6 +17,9 @@ OVERLAY = BASE / "stream-guard-overlay"
 HOSTCTL = BASE / "stream-guard-hostctl"
 DP = "/opt/homebrew/bin/displayplacer"
 LOG = BASE / "stream-guard.log"
+RELOCK = BASE / "stream-guard-relock"
+IMAGE_JPG = BASE / "stream-guard-lock-image.jpg"
+IMAGE_B64 = BASE / "stream-guard-lock-image.b64"
 
 
 def log(msg):
@@ -128,6 +131,10 @@ def kill_overlay():
             time.sleep(0.05)
     try: PIDFILE.unlink()
     except Exception: pass
+    try:
+        subprocess.run([str(HOSTCTL), "cursor", "show"], capture_output=True, timeout=5)
+    except Exception:
+        pass
 
 
 def launch_overlay():
@@ -154,6 +161,9 @@ def cmd_apply(w, h):
     orig = None
     if st is not None:
         orig = st.get("original")
+    relock = bool(st.get("relock")) if st else False
+    if RELOCK.exists():
+        relock = True
     if not orig:
         ds = list_displays()
         orig = []
@@ -180,17 +190,44 @@ def cmd_apply(w, h):
         print("displayplacer failed", file=sys.stderr); return 1
     time.sleep(1.5)
     launch_overlay()
-    st = {"original": orig, "applied": True, "target": [tw, th], "want": [w, h], "locked": overlay_alive() is not None}
+    st = {"original": orig, "applied": True, "target": [tw, th], "want": [w, h], "locked": overlay_alive() is not None, "relock": relock}
     save_state(st)
     print(json.dumps({"ok": True, "resolution": [tw, th], "locked": st["locked"], "displays": ids}))
     return 0
+
+
+def lock_screen():
+    """锁住真正的 macOS 会话。优先用 hostctl 发 Ctrl-Cmd-Q（CGEvent），失败再退回 osascript。"""
+    if host_locked():
+        return True
+    try:
+        subprocess.run([str(HOSTCTL), "lock"], capture_output=True, timeout=8)
+    except Exception as e:
+        log("lock-screen hostctl error: %s" % e)
+    for _ in range(4):
+        time.sleep(0.5)
+        if host_locked():
+            return True
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'], capture_output=True, timeout=10)
+    except Exception as e:
+        log("lock-screen osascript error: %s" % e)
+    for _ in range(12):
+        time.sleep(0.5)
+        if host_locked():
+            return True
+    return host_locked()
 
 
 def cmd_restore():
     st = load_state()
     kill_overlay()
     if st is None:
-        print(json.dumps({"ok": True, "restored": False, "reason": "no state"})); return 0
+        if RELOCK.exists():
+            lock_screen()
+            try: RELOCK.unlink()
+            except Exception: pass
+        print(json.dumps({"ok": True, "restored": False, "reason": "no state", "hostLocked": host_locked()})); return 0
     orig = st.get("original", [])
     args = []
     for d in orig:
@@ -207,7 +244,14 @@ def cmd_restore():
     time.sleep(1.5)
     try: STATE.unlink()
     except Exception: pass
-    print(json.dumps({"ok": ok, "restored": ok}))
+    relock = bool(st.get("relock")) or RELOCK.exists()
+    relocked = False
+    if relock:
+        relocked = lock_screen()
+        try: RELOCK.unlink()
+        except Exception: pass
+        log("restore: relocked=%s hostLocked=%s" % (relocked, host_locked()))
+    print(json.dumps({"ok": ok, "restored": ok, "relocked": relocked, "hostLocked": host_locked()}))
     return 0 if ok else 1
 
 
@@ -245,6 +289,47 @@ def cmd_reload_overlay():
     return 0 if ok else 1
 
 
+def cmd_image_reset():
+    try: IMAGE_B64.unlink()
+    except Exception: pass
+    print(json.dumps({"ok": True})); return 0
+
+
+def cmd_image_append(chunk):
+    try:
+        with open(IMAGE_B64, "a") as f:
+            f.write(chunk)
+        print(json.dumps({"ok": True, "bytes": IMAGE_B64.stat().st_size})); return 0
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)})); return 1
+
+
+def cmd_image_finalize():
+    try:
+        raw = IMAGE_B64.read_text()
+        data = base64.b64decode(raw, validate=True)
+        if len(data) < 100 or data[:2] != b"\xff\xd8":
+            raise Exception("not a valid JPEG (%d bytes)" % len(data))
+        IMAGE_JPG.write_bytes(data)
+        try: IMAGE_B64.unlink()
+        except Exception: pass
+        applied = bool((load_state() or {}).get("applied"))
+        reloaded = False
+        if applied:
+            kill_overlay()
+            reloaded = launch_overlay()
+            st = load_state()
+            if st is not None:
+                st["locked"] = reloaded
+                save_state(st)
+        log("image-finalize: jpeg=%d bytes applied=%s reloaded=%s" % (len(data), applied, reloaded))
+        print(json.dumps({"ok": True, "customImage": True, "bytes": len(data), "reloaded": reloaded, "applied": applied}))
+        return 0
+    except Exception as e:
+        log("image-finalize error: %s" % e)
+        print(json.dumps({"ok": False, "error": str(e)})); return 1
+
+
 def cmd_clear_image():
     try: (BASE / "stream-guard-lock-image.jpg").unlink()
     except Exception: pass
@@ -268,16 +353,24 @@ def cmd_unlock_host(b64):
     except Exception:
         print(json.dumps({"ok": False, "error": "bad password encoding"})); return 1
     try:
-        log("unlock-host begin: locked=%s axTrusted=%s" % (host_locked(), subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()[-60:]))
+        was_locked = host_locked()
+        log("unlock-host begin: locked=%s axTrusted=%s" % (was_locked, subprocess.run([str(HOSTCTL), "lockstate"], capture_output=True, text=True, timeout=5).stdout.strip()[-60:]))
         r = subprocess.run([str(HOSTCTL), "unlock"], input=pw, capture_output=True, timeout=25)
         out = (r.stdout or b"").decode("utf-8", "ignore").strip().splitlines()
         log("unlock-host end: rc=%s out=%s err=%s locked_now=%s" % (r.returncode, (out[-1] if out else "")[:300], (r.stderr or b"").decode("utf-8", "ignore")[-300:], host_locked()))
         if out:
             try:
-                j = json.loads(out[-1]); j["hostLocked"] = host_locked(); print(json.dumps(j)); return 0 if j.get("ok") else 1
+                j = json.loads(out[-1]); j["hostLocked"] = host_locked()
+                if j.get("ok") and was_locked:
+                    RELOCK.write_text(str(int(time.time())))
+                    log("unlock-host: relock flag set (entered from locked state)")
+                print(json.dumps(j)); return 0 if j.get("ok") else 1
             except Exception:
                 pass
-        print(json.dumps({"ok": not host_locked(), "locked": host_locked(), "hostLocked": host_locked()})); return 0
+        ok = not host_locked()
+        if ok and was_locked:
+            RELOCK.write_text(str(int(time.time())))
+        print(json.dumps({"ok": ok, "locked": host_locked(), "hostLocked": host_locked()})); return 0 if ok else 1
     except Exception as e:
         log("unlock-host error: %s" % e)
         print(json.dumps({"ok": False, "error": str(e)})); return 1
@@ -304,6 +397,9 @@ def main():
     if a[0] == "reload-overlay": return cmd_reload_overlay()
     if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
     if a[0] == "clear-image": return cmd_clear_image()
+    if a[0] == "image-reset": return cmd_image_reset()
+    if a[0] == "image-append" and len(a) >= 2: return cmd_image_append(a[1])
+    if a[0] == "image-finalize": return cmd_image_finalize()
     print(__doc__); return 2
 
 
