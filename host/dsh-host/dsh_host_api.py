@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Send to a DSH session that is already owned by the running DSH desktop host.
+
+`dsh --profile acp` (Agent Pocket's normal DSH transport) cannot resume such a
+session: the desktop host holds the exclusive write handle. The DSH host's own
+Web API (the same one the DSH GUI uses) *can* prompt the live session, and its
+session/events history lets us mirror the resulting assistant/tool output back
+into Agent Pocket. dsh-pocket's loopback proxy (127.0.0.1:3081) authenticates
+us to the host without needing the desktop's private in-memory credential.
+
+Usage:
+  dsh_host_api.py prompt <sessionId> <base64 text>
+  dsh_host_api.py state  <sessionId>
+  dsh_host_api.py events <sessionId> <afterSeq>
+  dsh_host_api.py cancel <sessionId>
+Prints one JSON line: {"ok": true, ...} or {"ok": false, "error": "..."}.
+"""
+import base64
+import http.cookiejar
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+PORT = int(os.environ.get("DSH_POCKET_PORT", "3081"))
+BASE = f"http://127.0.0.1:{PORT}"
+HOME = pathlib.Path.home()
+TOKEN_FILE = HOME / ".dsh" / "dsh-pocket" / "token-lan"
+COOKIE_FILE = HOME / ".agent-pocket" / "dsh-pocket-cookies.txt"
+
+
+class ApiError(Exception):
+    pass
+
+
+def make_opener():
+    jar = http.cookiejar.MozillaCookieJar(str(COOKIE_FILE))
+    try:
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except Exception:
+        pass
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    return opener, jar
+
+
+def has_host_cookie(jar):
+    return any(c.name.startswith("dsh-auth-") for c in jar)
+
+
+def save_cookies(jar):
+    try:
+        COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        jar.save(ignore_discard=True, ignore_expires=True)
+        os.chmod(COOKIE_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def authenticate(opener, jar):
+    """Get the host auth cookie the same way a dsh-pocket browser visitor does."""
+    try:
+        jar.clear()
+    except Exception:
+        pass
+    try:
+        opener.open(BASE + "/", timeout=8).read()
+    except urllib.error.HTTPError:
+        pass
+    if has_host_cookie(jar):
+        save_cookies(jar)
+        return
+    # If LAN auth is enabled on dsh-pocket, exchange its LAN token for a cookie.
+    try:
+        tok = TOKEN_FILE.read_text().strip()
+    except Exception:
+        tok = ""
+    if tok:
+        try:
+            opener.open(BASE + "/?token=" + urllib.parse.quote(tok), timeout=8).read()
+        except urllib.error.HTTPError:
+            pass
+    if not has_host_cookie(jar):
+        raise ApiError("无法通过 dsh-pocket 代理认证到 DSH（请确认 DSH 桌面版在运行且手机访问代理开启）")
+    save_cookies(jar)
+
+
+def rpc(opener, jar, method, args):
+    body = {
+        "type": "client-request",
+        "rpcId": str(uuid.uuid4()),
+        "method": method,
+        "payload": {"args": args},
+    }
+    req = urllib.request.Request(
+        BASE + "/api/" + method,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        raw = opener.open(req, timeout=20).read()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 503) and not getattr(rpc, "_retried", False):
+            # Host restarted / cookie expired: redo the dsh-pocket login handshake once.
+            rpc._retried = True
+            try:
+                authenticate(opener, jar)
+                return rpc(opener, jar, method, args)
+            finally:
+                rpc._retried = False
+        raise ApiError(f"DSH host API HTTP {e.code}（{method}）")
+    except Exception as e:
+        raise ApiError(f"连接 DSH 桌面版失败（{BASE}）：{e}")
+    try:
+        data = json.loads(raw)
+    except Exception:
+        raise ApiError(f"DSH host API 返回非 JSON（{method}）")
+    res = data.get("result")
+    if not isinstance(res, dict):
+        raise ApiError(f"DSH host API 返回异常（{method}）")
+    if not res.get("ok"):
+        err = res.get("error") or {}
+        msg = err.get("message") or "DSH host API 调用失败"
+        details = err.get("details")
+        if details:
+            msg = f"{msg}：{details}"
+        raise ApiError(str(msg))
+    return res.get("value")
+
+
+def message_from_assistant(seq, msg):
+    out = []
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, list):
+        return out
+    for i, part in enumerate(content):
+        if not isinstance(part, dict):
+            continue
+        typ = part.get("type")
+        text = part.get("text")
+        if typ == "text" and isinstance(text, str) and text.strip():
+            out.append({"id": f"h{seq}-t{i}", "role": "agent", "text": text})
+        elif typ == "reasoning" and isinstance(text, str) and text.strip():
+            out.append({"id": f"h{seq}-r{i}", "role": "thought", "text": text})
+    return out
+
+
+def events_after(opener, jar, sid, after_seq):
+    value = rpc(opener, jar, "session/events", {
+        "request": {
+            "address": {"kind": "session", "sessionId": sid},
+            "maxMessages": 200,
+        }
+    })
+    records = value.get("records") or []
+    messages = []
+    for rec in records:
+        if not isinstance(rec, dict) or rec.get("type") != "event":
+            continue
+        ev = rec.get("event") or {}
+        try:
+            seq = int(ev.get("seq"))
+        except Exception:
+            continue
+        if seq <= after_seq:
+            continue
+        typ = ev.get("type")
+        data = ev.get("data") or {}
+        if typ == "assistant/message":
+            messages.extend(message_from_assistant(seq, data.get("message")))
+        elif typ == "tool/call":
+            call_id = data.get("callId") or ""
+            name = data.get("name") or "tool"
+            if call_id:
+                messages.append({"id": "tool:" + str(call_id), "role": "tool", "text": str(name)})
+        # user/message is deliberately skipped: the Android app already echoes the
+        # optimistic user message, and host-side user events would duplicate it.
+    return {"ok": True, "cursor": value.get("cursor"), "messages": messages}
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|state|events|cancel ..."}))
+        return 0
+    cmd = argv[1]
+    try:
+        opener, jar = make_opener()
+        if not has_host_cookie(jar):
+            authenticate(opener, jar)
+        if cmd == "prompt":
+            sid, b64 = argv[2], argv[3]
+            text = base64.b64decode(b64).decode("utf-8")
+            value = rpc(opener, jar, "session/prompt", {
+                "request": {
+                    "requestId": str(uuid.uuid4()),
+                    "sessionId": sid,
+                    "mode": "queue",
+                    "content": [{"type": "text", "text": text}],
+                }
+            })
+            print(json.dumps({"ok": True, "accepted": bool(value.get("accepted")) if isinstance(value, dict) else True}))
+        elif cmd == "state":
+            sid = argv[2]
+            value = rpc(opener, jar, "session/state", {"request": {"sessionId": sid}})
+            print(json.dumps({
+                "ok": True,
+                "running": bool(value.get("running")),
+                "active": bool(value.get("active")),
+                "cursor": value.get("cursor"),
+                "pending": value.get("pendingInput") or [],
+            }))
+        elif cmd == "events":
+            sid = argv[2]
+            after = int(argv[3]) if len(argv) > 3 else 0
+            print(json.dumps(events_after(opener, jar, sid, after)))
+        elif cmd == "cancel":
+            sid = argv[2]
+            value = rpc(opener, jar, "session/cancel", {"request": {"sessionId": sid}})
+            print(json.dumps({"ok": True, "accepted": bool(value.get("accepted")) if isinstance(value, dict) else True}))
+        else:
+            print(json.dumps({"ok": False, "error": "unknown command: " + cmd}))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

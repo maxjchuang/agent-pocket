@@ -104,6 +104,27 @@ object HostGuard {
         return "已发送（经桌面版）"
     }
 
+    /** 调用 DSH 宿主 API helper（宿主机 dsh_host_api.py），返回其单行 JSON。 */
+    private suspend fun dshCall(server: Server, args: String, timeoutMs: Long = 30_000): JSONObject {
+        val out = sh(server, "dsh-$args", timeoutMs)
+        return lastJson(out) ?: JSONObject().put("ok", false)
+            .put("error", "DSH 桌面版没有响应：${out.takeLast(160)}")
+    }
+
+    suspend fun dshState(server: Server, sessionId: String): JSONObject =
+        dshCall(server, "state $sessionId", 20_000)
+
+    suspend fun dshPrompt(server: Server, sessionId: String, message: String): JSONObject {
+        val b64 = Base64.encodeToString(message.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return dshCall(server, "send $sessionId $b64", 30_000)
+    }
+
+    suspend fun dshEvents(server: Server, sessionId: String, afterSeq: Long): JSONObject =
+        dshCall(server, "events $sessionId $afterSeq", 25_000)
+
+    suspend fun dshCancel(server: Server, sessionId: String): JSONObject =
+        dshCall(server, "cancel $sessionId", 20_000)
+
     /** 退出串流：还原显示配置并去掉遮罩。失败不抛出（只记 error）。 */
     suspend fun restore(server: Server?) {
         val s = server ?: return

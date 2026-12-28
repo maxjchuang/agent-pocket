@@ -75,6 +75,8 @@ object Dsh {
     private var nextLocal = 0
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
     private val active = mutableSetOf<String>()
+    /** Sessions whose exclusive writer is the DSH desktop host (ACP resume failed with active write handle). */
+    private val hostOwned = mutableSetOf<String>()
     private var lineBuf = StringBuilder()
 
     /** app-server 的 command/exec 不继承登录 shell 的 PATH；补上 pnpm / nvm 常见位置再 exec。 */
@@ -94,6 +96,7 @@ object Dsh {
         error = null
         connecting = true
         active.clear()
+        hostOwned.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         scope.launch { connect(s) }
@@ -107,6 +110,7 @@ object Dsh {
         connected = false
         connecting = false
         active.clear()
+        hostOwned.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         lineBuf = StringBuilder()
@@ -220,7 +224,11 @@ object Dsh {
             throw Exception("$method 超时")
         }
         val err = m.optJSONObject("error")
-        if (err != null) throw Exception(err.optString("message", "$method 失败"))
+        if (err != null) {
+            val detail = err.optJSONObject("data")?.optString("details", "") ?: ""
+            val base = err.optString("message", "$method 失败")
+            throw Exception(if (detail.isNotBlank()) "$base：$detail" else base)
+        }
         return m.optJSONObject("result") ?: JSONObject()
     }
 
@@ -322,7 +330,24 @@ object Dsh {
         updateConv(sessionId) { it.copy(running = true, error = null) }
         scope.launch {
             try {
-                if (active.contains(sessionId).not()) resume(server, sessionId, se?.cwd ?: "")
+                if (!active.contains(sessionId)) {
+                    if (hostOwned.contains(sessionId)) {
+                        // Already routed through the DSH desktop host in an earlier send.
+                        sendViaHost(server, sessionId, text)
+                        return@launch
+                    }
+                    try {
+                        resume(server, sessionId, se?.cwd ?: "")
+                    } catch (e: Exception) {
+                        if (!isActiveWriter(e)) throw e
+                        // DSH desktop already owns this session's exclusive write handle.
+                        // Its own host API can prompt the live session and we can mirror
+                        // the resulting events back; ACP resume cannot join it.
+                        hostOwned.add(sessionId)
+                        sendViaHost(server, sessionId, text)
+                        return@launch
+                    }
+                }
                 val res = request("session/prompt", JSONObject().put("sessionId", sessionId)
                     .put("prompt", JSONArray().put(JSONObject().put("type", "text").put("text", text))), 1_800_000)
                 if (res.optString("stopReason") == "cancelled") { /* done */ }
@@ -331,6 +356,66 @@ object Dsh {
             } finally {
                 updateConv(sessionId) { it.copy(running = false) }
             }
+        }
+    }
+
+    private fun isActiveWriter(e: Exception): Boolean {
+        val m = e.message ?: ""
+        return m.contains("active write handle", true) || m.contains("already owned by an active write", true)
+    }
+
+    private suspend fun sendViaHost(server: Server, sessionId: String, text: String) {
+        val st = HostGuard.dshState(server, sessionId)
+        if (!st.optBoolean("ok", false)) {
+            hostOwned.remove(sessionId)
+            throw Exception("DSH 桌面版：${st.optString("error", "状态读取失败")}")
+        }
+        val start = st.optLong("cursor", 0)
+        val pr = HostGuard.dshPrompt(server, sessionId, text)
+        if (!pr.optBoolean("ok", false)) throw Exception("DSH 桌面版发送失败：${pr.optString("error", "unknown")}")
+        pollHostSession(server, sessionId, start)
+    }
+
+    /** Mirror a host-owned turn back into the Android conversation via session/events polling. */
+    private suspend fun pollHostSession(server: Server, sessionId: String, startSeq: Long) {
+        var after = startSeq
+        var sawActivity = false
+        val started = System.currentTimeMillis()
+        while (scope.isActive) {
+            val ev = HostGuard.dshEvents(server, sessionId, after)
+            if (ev.optBoolean("ok", false)) {
+                val arr = ev.optJSONArray("messages") ?: JSONArray()
+                val existing = convs[sessionId]?.messages ?: emptyList()
+                val seen = existing.map { it.id }.toMutableSet()
+                val add = ArrayList<DshMessage>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    val text = o.optString("text", "")
+                    if (id.isEmpty() || text.isEmpty() || !seen.add(id)) continue
+                    add.add(DshMessage(id, o.optString("role", "agent"), text))
+                }
+                if (add.isNotEmpty()) {
+                    updateConv(sessionId) { it.copy(messages = it.messages + add) }
+                    sawActivity = true
+                }
+                val cur = ev.optLong("cursor", after)
+                if (cur > after) after = cur
+            }
+            val st = HostGuard.dshState(server, sessionId)
+            if (!st.optBoolean("ok", false)) {
+                updateConv(sessionId) { it.copy(error = "DSH 桌面版状态读取失败：${st.optString("error", "unknown")}") }
+                break
+            }
+            val running = st.optBoolean("running", false)
+            if (running) sawActivity = true
+            updateConv(sessionId) { it.copy(running = running) }
+            if (!running && sawActivity) break
+            if (!running && !sawActivity && System.currentTimeMillis() - started > 30_000) {
+                updateConv(sessionId) { it.copy(error = "DSH 桌面版没有开始处理这条消息") }
+                break
+            }
+            delay(1000)
         }
     }
 
@@ -375,7 +460,17 @@ object Dsh {
 
     fun cancel(sessionId: String) {
         scope.launch {
-            try { request("session/cancel", JSONObject().put("sessionId", sessionId), 10_000) } catch (_: Exception) { }
+            try {
+                if (hostOwned.contains(sessionId)) {
+                    val s = serverRef ?: return@launch
+                    val r = HostGuard.dshCancel(s, sessionId)
+                    if (!r.optBoolean("ok", false)) {
+                        updateConv(sessionId) { it.copy(error = "停止失败：${r.optString("error", "unknown")}") }
+                    }
+                    return@launch
+                }
+                request("session/cancel", JSONObject().put("sessionId", sessionId), 10_000)
+            } catch (_: Exception) { }
         }
     }
 

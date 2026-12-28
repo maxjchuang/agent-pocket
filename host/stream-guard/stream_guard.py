@@ -393,6 +393,21 @@ def cmd_desktop_send(thread_id, b64):
         print(json.dumps({"ok": False, "error": "桌面版发送失败：" + str(e)})); return 1
 
 
+def cmd_dsh(argv):
+    """调用 DSH 桌面版宿主 API（经 dsh-pocket 代理）；用于桌面版已打开会话的继续发送与结果轮询。"""
+    script = BASE / "dsh_host_api.py"
+    if not script.exists():
+        print(json.dumps({"ok": False, "error": "宿主机缺少 dsh_host_api.py"})); return 1
+    try:
+        r = subprocess.run([sys.executable, str(script)] + argv, capture_output=True, text=True, timeout=30)
+        lines = (r.stdout or "").strip().splitlines()
+        if lines:
+            print(lines[-1]); return 0 if r.returncode == 0 else 1
+        print(json.dumps({"ok": False, "error": "DSH host API 脚本无输出：" + (r.stderr or "")[-200:]})); return 1
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": "DSH 桌面版发送失败：" + str(e)})); return 1
+
+
 def cmd_status():
     st = load_state() or {}
     print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
@@ -414,6 +429,10 @@ def main():
     if a[0] == "reload-overlay": return cmd_reload_overlay()
     if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
     if a[0] == "desktop-send" and len(a) >= 3: return cmd_desktop_send(a[1], a[2])
+    if a[0] == "dsh-send" and len(a) >= 3: return cmd_dsh(["prompt", a[1], a[2]])
+    if a[0] == "dsh-state" and len(a) >= 2: return cmd_dsh(["state", a[1]])
+    if a[0] == "dsh-events" and len(a) >= 2: return cmd_dsh(["events", a[1], a[2] if len(a) >= 3 else "0"])
+    if a[0] == "dsh-cancel" and len(a) >= 2: return cmd_dsh(["cancel", a[1]])
     if a[0] == "clear-image": return cmd_clear_image()
     if a[0] == "image-reset": return cmd_image_reset()
     if a[0] == "image-append" and len(a) >= 2: return cmd_image_append(a[1])
