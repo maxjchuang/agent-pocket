@@ -23,12 +23,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -453,7 +455,6 @@ private fun ScreenPane(app: AppState, server: Server) {
     var pairBusy by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
     var fullscreen by remember { mutableStateOf(false) }
-    var preFullscreenMode by remember { mutableStateOf("pad") }
     var showKb by remember { mutableStateOf(false) }
     var cfg by remember { mutableStateOf(StoreHolder.store?.mlConfig() ?: MlConfig()) }
     var showQuality by remember { mutableStateOf(false) }
@@ -513,12 +514,10 @@ private fun ScreenPane(app: AppState, server: Server) {
     }
     LaunchedEffect(fullscreen) {
         if (fullscreen) {
-            preFullscreenMode = mode
-            mode = "direct"
             runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
         } else {
-            mode = preFullscreenMode
-            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            // 退出全屏后明确回到竖屏；用 UNSPECIFIED 在系统锁了横屏旋转时会继续横屏。
+            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             MoonlightStream.exitFullscreenSurface()
         }
     }
@@ -635,54 +634,7 @@ private fun ScreenPane(app: AppState, server: Server) {
                                 y += step
                             }
                         }
-                        .then(
-                            if (mode == "pad") Modifier.pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    var maxPointers = 1
-                                    var totalMove = 0f
-                                    var prevCentroid: androidx.compose.ui.geometry.Offset? = null
-                                    var scrollAcc = 0f
-                                    while (true) {
-                                        val ev = awaitPointerEvent()
-                                        val pressed = ev.changes.filter { it.pressed }
-                                        if (pressed.isEmpty()) break
-                                        if (pressed.size > maxPointers) maxPointers = pressed.size
-                                        if (pressed.size == 1) {
-                                            val ch = pressed[0]
-                                            val d = ch.position - ch.previousPosition
-                                            if (d.x != 0f || d.y != 0f) {
-                                                totalMove += kotlin.math.hypot(d.x.toDouble(), d.y.toDouble()).toFloat()
-                                                MoonlightStream.moveMouse(d.x * 1.4f, d.y * 1.4f)
-                                                ch.consume()
-                                            }
-                                            prevCentroid = null
-                                        } else {
-                                            val c = androidx.compose.ui.geometry.Offset(
-                                                pressed.map { it.position.x }.average().toFloat(),
-                                                pressed.map { it.position.y }.average().toFloat(),
-                                            )
-                                            prevCentroid?.let { prev ->
-                                                val dy = c.y - prev.y
-                                                totalMove += kotlin.math.abs(dy)
-                                                scrollAcc += dy
-                                                if (kotlin.math.abs(scrollAcc) >= 24f) {
-                                                    MoonlightStream.scroll(scrollAcc)
-                                                    scrollAcc = 0f
-                                                }
-                                            }
-                                            prevCentroid = c
-                                            pressed.forEach { it.consume() }
-                                        }
-                                    }
-                                    val slop = viewConfiguration.touchSlop * 3f
-                                    if (totalMove < slop) {
-                                        if (maxPointers == 1) MoonlightStream.click(true)
-                                        else if (maxPointers == 2) MoonlightStream.click(false)
-                                    }
-                                }
-                            } else Modifier
-                        ),
+                        .then(if (mode == "pad") Modifier.moonlightTouchpad() else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
@@ -807,7 +759,7 @@ private fun ScreenPane(app: AppState, server: Server) {
         )
     }
     if (fullscreen && state == "live") {
-        MoonlightFullscreen(server = server, onExit = { fullscreen = false }, onKeyboard = { showKb = true }, onLockClick = { handleLockClick() })
+        MoonlightFullscreen(server = server, mode = mode, onModeChange = { mode = it }, onExit = { fullscreen = false }, onKeyboard = { showKb = true }, onLockClick = { handleLockClick() })
     }
     if (showKb) {
         var kb by remember { mutableStateOf("") }
@@ -885,8 +837,58 @@ private fun ScreenPill(text: String, onClick: () -> Unit, accent: Boolean = fals
     }
 }
 
+private fun Modifier.moonlightTouchpad(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var maxPointers = 1
+        var totalMove = 0f
+        var prevCentroid: androidx.compose.ui.geometry.Offset? = null
+        var scrollAcc = 0f
+        while (true) {
+            val ev = awaitPointerEvent()
+            val pressed = ev.changes.filter { it.pressed }
+            if (pressed.isEmpty()) break
+            if (pressed.size > maxPointers) maxPointers = pressed.size
+            if (pressed.size == 1) {
+                val ch = pressed[0]
+                val d = ch.position - ch.previousPosition
+                if (d.x != 0f || d.y != 0f) {
+                    totalMove += kotlin.math.hypot(d.x.toDouble(), d.y.toDouble()).toFloat()
+                    MoonlightStream.moveMouse(d.x * 1.4f, d.y * 1.4f)
+                    ch.consume()
+                }
+                prevCentroid = null
+            } else {
+                val c = androidx.compose.ui.geometry.Offset(
+                    pressed.map { it.position.x }.average().toFloat(),
+                    pressed.map { it.position.y }.average().toFloat(),
+                )
+                prevCentroid?.let { prev ->
+                    val dy = c.y - prev.y
+                    totalMove += kotlin.math.abs(dy)
+                    scrollAcc += dy
+                    if (kotlin.math.abs(scrollAcc) >= 24f) {
+                        MoonlightStream.scroll(scrollAcc)
+                        scrollAcc = 0f
+                    }
+                }
+                prevCentroid = c
+                pressed.forEach { it.consume() }
+            }
+        }
+        val slop = viewConfiguration.touchSlop * 3f
+        if (totalMove < slop) {
+            if (maxPointers == 1) MoonlightStream.click(true)
+            else if (maxPointers == 2) MoonlightStream.click(false)
+        }
+    }
+}
+
 @Composable
-private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: () -> Unit, onLockClick: () -> Unit) {
+private fun MoonlightFullscreen(
+    server: Server, mode: String, onModeChange: (String) -> Unit,
+    onExit: () -> Unit, onKeyboard: () -> Unit, onLockClick: () -> Unit,
+) {
     Dialog(onDismissRequest = onExit, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
         DisposableEffect(Unit) {
@@ -908,19 +910,30 @@ private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: 
             }
             onDispose { }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(h: SurfaceHolder) { MoonlightStream.useFullscreenSurface(h) }
-                        override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
-                        override fun surfaceDestroyed(h: SurfaceHolder) {}
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            // 按串流真实宽高比留黑边，避免把 16:9 画面拉伸填满手机屏幕。
+            val videoAspect = if (MoonlightStream.aspect > 0f) MoonlightStream.aspect else 16f / 9f
+            val screenAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else videoAspect
+            val videoMod = if (screenAspect > videoAspect) Modifier.fillMaxHeight().aspectRatio(videoAspect)
+                           else Modifier.fillMaxWidth().aspectRatio(videoAspect)
+            Box(videoMod, contentAlignment = Alignment.Center) {
+                AndroidView(factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(h: SurfaceHolder) { MoonlightStream.useFullscreenSurface(h) }
+                            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
+                            override fun surfaceDestroyed(h: SurfaceHolder) { MoonlightStream.onSurfaceDestroyed(h) }
+                        })
+                    }
+                }, modifier = Modifier.fillMaxSize())
+                if (mode == "direct") {
+                    Box(Modifier.matchParentSize().pointerInput(Unit) {
+                        detectTapGestures { off -> MoonlightStream.directTap(off.x / size.width, off.y / size.height, size.width, size.height) }
                     })
+                } else {
+                    Box(Modifier.matchParentSize().moonlightTouchpad())
                 }
-            }, modifier = Modifier.fillMaxSize())
-            Box(Modifier.matchParentSize().pointerInput(Unit) {
-                detectTapGestures { off -> MoonlightStream.directTap(off.x / size.width, off.y / size.height, size.width, size.height) }
-            })
+            }
             Row(
                 Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -933,18 +946,33 @@ private fun MoonlightFullscreen(server: Server, onExit: () -> Unit, onKeyboard: 
                 Spacer(Modifier.weight(1f))
                 Text((MoonlightStream.info.ifBlank { "已连接" }) + " · 延迟 — ms", fontSize = 11.sp, color = Color.White.copy(alpha = 0.8f))
             }
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text("横屏全屏 · 直接触控 · 在画面上点按 / 拖动", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
-                if (HostGuard.applied) {
-                    ScreenPill(if (HostGuard.locked) "指纹解锁" else "锁定", onClick = onLockClick)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).padding(2.dp)) {
+                        listOf("pad" to "触控板", "direct" to "直接触控").forEach { (k, label) ->
+                            val on = mode == k
+                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Color.White else Color.Transparent)
+                                .clickable { onModeChange(k) }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight(650), color = if (on) Color.Black else Color.White.copy(alpha = 0.85f))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (HostGuard.applied) {
+                        ScreenPill(if (HostGuard.locked) "指纹解锁" else "锁定", onClick = onLockClick)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    ScreenPill("键盘", onClick = onKeyboard)
                     Spacer(Modifier.width(8.dp))
+                    ScreenPill("退出全屏", onClick = onExit)
                 }
-                ScreenPill("键盘", onClick = onKeyboard)
-                Spacer(Modifier.width(8.dp))
-                ScreenPill("退出全屏", onClick = onExit)
+                Text(
+                    if (mode == "pad") "触控板：单指拖动移动光标 · 轻点 = 左键 · 双指轻点 = 右键 · 双指滑动 = 滚动"
+                    else "直接触控：在画面上点按 = 左键",
+                    fontSize = 11.sp, color = Color.White.copy(alpha = 0.75f), modifier = Modifier.padding(top = 4.dp),
+                )
             }
         }
     }
