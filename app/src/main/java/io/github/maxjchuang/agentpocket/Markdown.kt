@@ -3,6 +3,9 @@ package io.github.maxjchuang.agentpocket
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,11 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -46,7 +55,12 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
 /* ───────────────────────── Markdown：覆盖回复里常见的写法 ─────────────────────────
    标题 / 段落 / 列表 / 引用 / 围栏代码（语言 + 复制 + 轻量高亮）/ 表格 / 行内样式 / 链接 */
@@ -58,6 +72,8 @@ sealed interface MdBlock {
     data class ListItem(val marker: String, val text: String, val indent: Int) : MdBlock
     data class Quote(val text: String) : MdBlock
     data class Table(val rows: List<List<String>>) : MdBlock
+    data class Image(val alt: String, val url: String) : MdBlock
+    data class Directive(val name: String, val attrs: String) : MdBlock
     data object Rule : MdBlock
 }
 
@@ -65,6 +81,8 @@ private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
 private val LIST = Regex("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$")
 private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
 private val TABLE_SEP = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
+private val DIRECTIVE = Regex("^::([A-Za-z0-9_-]+)\\{(.*)\\}$")
+private val IMAGE_LINE = Regex("^!\\[([^\\]]*)\\]\\(([^)]+)\\)$")
 
 fun parseMarkdown(src: String): List<MdBlock> {
     val lines = src.replace("\r\n", "\n").split("\n")
@@ -110,6 +128,20 @@ fun parseMarkdown(src: String): List<MdBlock> {
         }
         if (RULE.matches(trimmed) && para.isEmpty()) {
             out.add(MdBlock.Rule)
+            i++
+            continue
+        }
+        val im = IMAGE_LINE.matchEntire(trimmed)
+        if (im != null) {
+            flushPara()
+            out.add(MdBlock.Image(im.groupValues[1], im.groupValues[2].trim()))
+            i++
+            continue
+        }
+        val dm = DIRECTIVE.matchEntire(trimmed)
+        if (dm != null) {
+            flushPara()
+            out.add(MdBlock.Directive(dm.groupValues[1], dm.groupValues[2]))
             i++
             continue
         }
@@ -373,6 +405,58 @@ private fun MarkdownTable(rows: List<List<String>>, compact: Boolean) {
     }
 }
 
+private val IMAGE_CLIENT = OkHttpClient.Builder()
+    .connectTimeout(8, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .build()
+
+@Composable
+private fun MarkdownImage(url: String, alt: String, compact: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    var bmp by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        try {
+            bmp = withContext(Dispatchers.IO) {
+                if (url.startsWith("data:image/") && url.contains(";base64,")) {
+                    val raw = url.substringAfter(";base64,")
+                    val bytes = Base64.decode(raw, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } else {
+                    val req = Request.Builder().url(url).build()
+                    IMAGE_CLIENT.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else resp.body?.bytes()?.let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                    }
+                }
+            }
+            if (bmp == null) failed = true
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        val bitmap = bmp
+        when {
+            bitmap != null -> Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = alt.ifBlank { "图片" },
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(max = if (compact) 240.dp else 360.dp),
+            )
+            failed -> Text(
+                if (alt.isBlank()) "［图片加载失败］" else "［图片：$alt］",
+                fontSize = 12.sp,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp),
+            )
+            else -> Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @Composable
 fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
     val cs = MaterialTheme.colorScheme
@@ -420,6 +504,27 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
                     )
                 }
                 is MdBlock.Table -> MarkdownTable(block.rows, compact)
+                is MdBlock.Image -> MarkdownImage(block.url, block.alt, compact)
+                is MdBlock.Directive -> {
+                    val title = Regex("title=\"([^\"]*)\"").find(block.attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                    val label = when (block.name) {
+                        "browser-complete" -> "浏览器"
+                        else -> block.name
+                    }
+                    Surface(shape = RoundedCornerShape(999.dp), color = cs.surfaceVariant, modifier = Modifier) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(StateColors.done))
+                            Spacer(Modifier.width(6.dp))
+                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
+                            if (title.isNotBlank()) {
+                                Text(" · $title", fontSize = 11.5.sp, color = cs.onSurface, maxLines = 2)
+                            }
+                        }
+                    }
+                }
                 MdBlock.Rule -> Surface(Modifier.fillMaxWidth().padding(vertical = 4.dp), color = cs.outlineVariant) { Spacer(Modifier.fillMaxWidth().padding(top = 1.dp)) }
             }
         }

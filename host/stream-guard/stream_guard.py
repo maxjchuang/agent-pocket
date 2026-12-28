@@ -528,6 +528,36 @@ def cmd_sunshine_pin(pin, timeout_s="20"):
         print(json.dumps({"ok": False, "error": "Sunshine 自动配对失败：" + str(e)})); return 1
 
 
+def cmd_codex_stats(thread_id):
+    """读取 Codex rollout 里最后的 token_count，作为桌面版打开会话的 token/上下文统计回退。"""
+    script = BASE / "codex_thread_stats.py"
+    if not script.exists():
+        print(json.dumps({"ok": False, "error": "宿主机缺少 codex_thread_stats.py"})); return 1
+    try:
+        r = subprocess.run([sys.executable, str(script), thread_id], capture_output=True, text=True, timeout=15)
+        lines = (r.stdout or "").strip().splitlines()
+        if lines:
+            print(lines[-1]); return 0 if r.returncode == 0 else 1
+        print(json.dumps({"ok": False, "error": "codex stats 无输出：" + (r.stderr or "")[-160:]})); return 1
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)})); return 1
+
+
+def cmd_codex_image(b64path):
+    """把 Codex 用户消息里的本地图片读成 base64（大图缩成 JPEG 缩略图），供手机预览。"""
+    script = BASE / "codex_image.py"
+    if not script.exists():
+        print(json.dumps({"ok": False, "error": "宿主机缺少 codex_image.py"})); return 1
+    try:
+        r = subprocess.run([sys.executable, str(script), b64path], capture_output=True, text=True, timeout=30)
+        lines = (r.stdout or "").strip().splitlines()
+        if lines:
+            print(lines[-1]); return 0 if r.returncode == 0 else 1
+        print(json.dumps({"ok": False, "error": "codex image 无输出：" + (r.stderr or "")[-160:]})); return 1
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)})); return 1
+
+
 def cmd_status():
     st = load_state() or {}
     print(json.dumps({"applied": bool(st.get("applied")), "locked": overlay_alive() is not None,
@@ -549,6 +579,8 @@ def main():
     if a[0] == "reload-overlay": return cmd_reload_overlay()
     if a[0] == "unlock-host" and len(a) >= 2: return cmd_unlock_host(a[1])
     if a[0] == "desktop-send" and len(a) >= 3: return cmd_desktop_send(a[1], a[2])
+    if a[0] == "codex-stats" and len(a) >= 2: return cmd_codex_stats(a[1])
+    if a[0] == "codex-image" and len(a) >= 2: return cmd_codex_image(a[1])
     if a[0] == "sunshine-pin" and len(a) >= 2: return cmd_sunshine_pin(a[1], a[2] if len(a) >= 3 else "20")
     if a[0] == "dsh-send" and len(a) >= 3: return cmd_dsh(["prompt", a[1], a[2]])
     if a[0] == "dsh-state" and len(a) >= 2: return cmd_dsh(["state", a[1]])

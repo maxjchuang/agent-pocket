@@ -609,7 +609,18 @@ object AppServerApi {
                     val c = it.optJSONArray("content")
                     if (c != null) for (j in 0 until c.length()) {
                         val o = c.optJSONObject(j) ?: continue
-                        if (o.str("type") != "text") imgs.add(o.str("type"))
+                        when (val typ = o.str("type")) {
+                            "text" -> { }
+                            "localImage" -> {
+                                val p = o.str("path")
+                                imgs.add(if (p.isNotBlank()) "local:$p" else "localImage")
+                            }
+                            "image" -> {
+                                val u = o.str("url")
+                                imgs.add(if (u.isNotBlank()) "url:$u" else "image")
+                            }
+                            else -> imgs.add(typ)
+                        }
                     }
                     if (text.isNotBlank() || imgs.isNotEmpty()) {
                         val ms = it.long("startedAtMs")
@@ -667,6 +678,8 @@ object AppServerApi {
         if (o.isNull("nextCursor")) null else o.str("nextCursor").ifBlank { null }
 
     private val usageTriedAt = ConcurrentHashMap<String, Long>()
+    /** threadId → 最近一次从 rollout 读取 token 统计的时间（用于刷新桌面版打开会话）。 */
+    private val rolloutStatsAt = ConcurrentHashMap<String, Long>()
 
     /**
      * 统计行（tokens / 上下文 / 缓存）靠 thread/tokenUsage/updated 通知 —— 线程得先在 app-server 里
@@ -680,6 +693,28 @@ object AppServerApi {
         usageTriedAt[threadId] = now
         try {
             AppServer.call(server, "thread/resume", JSONObject().put("threadId", threadId), 30_000)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * 桌面版打开的 thread 无法 thread/resume，因此收不到 thread/tokenUsage/updated 通知。
+     * 改从该 thread 的 rollout JSONL 尾部读最后一个 token_count（宿主 helper），
+     * 转换成与通知相同的 tokenUsage 结构；普通 thread 仍优先用通知。
+     */
+    private suspend fun maybeRolloutStats(server: Server, threadId: String) {
+        val now = System.currentTimeMillis()
+        val last = rolloutStatsAt[threadId] ?: 0L
+        val hasUsage = AppServer.tokenUsage.containsKey(threadId)
+        val tracked = rolloutStatsAt.containsKey(threadId)
+        val need = (!hasUsage && now - last >= 5_000) || (tracked && now - last >= 10_000)
+        if (!need) return
+        rolloutStatsAt[threadId] = now
+        try {
+            val j = HostGuard.codexStats(server, threadId)
+            if (j.optBoolean("ok", false)) {
+                j.optJSONObject("tokenUsage")?.let { AppServer.tokenUsage[threadId] = it }
+            }
         } catch (_: Exception) {
         }
     }
@@ -762,6 +797,7 @@ object AppServerApi {
 
     suspend fun status(server: Server, threadId: String, items: Int = 12): StatusData = withContext(Dispatchers.IO) {
         ensureUsage(server, threadId)
+        maybeRolloutStats(server, threadId)
         val rd = AppServer.call(server, "thread/read", JSONObject().put("threadId", threadId), 20_000)
         val t = rd.optJSONObject("thread") ?: JSONObject()
         val tl = AppServer.call(server, "thread/turns/list",

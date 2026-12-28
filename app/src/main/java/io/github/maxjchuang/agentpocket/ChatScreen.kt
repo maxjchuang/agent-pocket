@@ -1,6 +1,9 @@
 package io.github.maxjchuang.agentpocket
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,6 +81,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,9 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -429,21 +436,9 @@ fun ChatScreen(app: AppState, threadId: String) {
                         Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { showPicker = true }.padding(horizontal = 10.dp, vertical = 5.dp),
                     ) { Text(modelLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface) }
-                    Spacer(Modifier.weight(1f))
-                    status?.stats?.let { st ->
-                        val parts = ArrayList<String>()
-                        if (st.turns > 0) parts.add("${st.turns} 轮")
-                        if (st.steps > 0) parts.add("${st.steps} 步")
-                        parts.add("${formatTokens(st.tokensUsed)} tok")
-                        st.contextPercent?.let { parts.add("上下文 ${it.toInt()}%") }
-                        st.cacheHitPercent?.let { parts.add("缓存命中 ${it.toInt()}%") }
-                        Text(
-                            parts.joinToString(" · "),
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                            maxLines = 1,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
+                    Spacer(Modifier.width(8.dp))
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        status?.stats?.let { StatsSummary(it) }
                     }
                 }
             }
@@ -527,15 +522,45 @@ fun ChatScreen(app: AppState, threadId: String) {
 @Composable
 private fun EntryView(app: AppState, e: TranscriptEntry) {
     when (e.role) {
-        "user" -> UserBubble(e)
+        "user" -> UserBubble(app, e)
         "work" -> WorkBlock(app, e)
         "action" -> ActionRow(e.label, e.text, e.count)
         else -> AgentBlock(app, e)
     }
 }
 
+/** 页脚右侧：上下文占用、累计 token、缓存命中；有上下文百分比时带一条细进度条。 */
 @Composable
-private fun UserBubble(e: TranscriptEntry) {
+private fun StatsSummary(st: Stats) {
+    val cs = MaterialTheme.colorScheme
+    val pct = st.contextPercent
+    Column(horizontalAlignment = Alignment.End) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            pct?.let {
+                Text("上下文 ${it.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
+                Text("  ", fontSize = 11.sp)
+            }
+            Text("${formatTokens(st.tokensUsed)} tok", fontSize = 10.5.sp, color = cs.onSurfaceVariant)
+            st.cacheHitPercent?.let {
+                Text(" · 缓存 ${it.toInt()}%", fontSize = 10.5.sp, color = cs.outline)
+            }
+        }
+        if (pct != null) {
+            Box(
+                Modifier.padding(top = 3.dp).width(112.dp).height(3.dp).clip(RoundedCornerShape(999.dp))
+                    .background(cs.outlineVariant.copy(alpha = 0.65f)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth((pct / 100.0).toFloat().coerceIn(0.02f, 1f)).height(3.dp)
+                        .background(when { pct >= 85 -> StateColors.failed; pct >= 60 -> StateColors.waiting; else -> StateColors.done }),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(app: AppState, e: TranscriptEntry) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Surface(
             shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
@@ -549,10 +574,59 @@ private fun UserBubble(e: TranscriptEntry) {
                     }
                 }
                 if (e.images.isNotEmpty()) {
-                    Text("🖼 ${e.images.size} 张图片", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    UserImages(app, e.images)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UserImages(app: AppState, images: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+        images.forEach { ref ->
+            when {
+                ref.startsWith("local:") -> HostLocalImage(app, ref.removePrefix("local:"))
+                ref.startsWith("url:") -> Text("🖼 ${ref.removePrefix("url:")}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text("🖼 $ref", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** 用户消息里引用的宿主机本地截图：通过 HostGuard.codexImage 读回缩略图。 */
+@Composable
+private fun HostLocalImage(app: AppState, path: String) {
+    val server = app.server
+    var bmp by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var done by remember(path) { mutableStateOf(false) }
+    LaunchedEffect(path, server?.base) {
+        try {
+            if (server != null) {
+                val j = withContext(Dispatchers.IO) { HostGuard.codexImage(server, path) }
+                if (j.optBoolean("ok", false)) {
+                    val raw = j.optString("base64", "")
+                    if (raw.isNotBlank()) {
+                        val bytes = Base64.decode(raw, Base64.DEFAULT)
+                        bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            done = true
+        }
+    }
+    val bitmap = bmp
+    when {
+        bitmap != null -> Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "用户发送的图片",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.widthIn(max = 300.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(12.dp)),
+        )
+        done -> Text("🖼 图片加载失败", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> Text("🖼 图片加载中…", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

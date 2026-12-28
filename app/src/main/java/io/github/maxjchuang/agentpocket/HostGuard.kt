@@ -132,6 +132,21 @@ object HostGuard {
             .put("error", "Sunshine 自动配对没有响应：${out.takeLast(160)}")
     }
 
+    /** 从宿主机 Codex rollout 读取桌面版打开会话的 token/上下文统计（thread/resume 失败时的回退）。 */
+    suspend fun codexStats(server: Server, threadId: String): JSONObject {
+        val out = sh(server, "codex-stats $threadId", 20_000)
+        return lastJson(out) ?: JSONObject().put("ok", false)
+            .put("error", "Codex 统计没有响应：${out.takeLast(160)}")
+    }
+
+    /** 读取 Codex 用户消息里引用的宿主机本地图片，返回 base64（已缩略）。 */
+    suspend fun codexImage(server: Server, path: String): JSONObject {
+        val b64 = Base64.encodeToString(path.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val out = sh(server, "codex-image $b64", 35_000)
+        return lastJson(out) ?: JSONObject().put("ok", false)
+            .put("error", "Codex 图片没有响应：${out.takeLast(160)}")
+    }
+
     /** 退出串流：还原显示配置并去掉遮罩。失败不抛出（只记 error）。 */
     suspend fun restore(server: Server?) {
         val s = server ?: return
