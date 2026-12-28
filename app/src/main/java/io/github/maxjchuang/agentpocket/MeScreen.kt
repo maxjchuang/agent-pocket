@@ -503,6 +503,11 @@ private fun LockImageCard(app: AppState) {
             fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(top = 4.dp),
         )
+        Text(
+            "宿主机本地解锁：在宿主机上按 ⌃⌥⌘U，按系统提示用触控 ID 或密码验证。本地解锁优先，之后断开串流不会再自动锁回。",
+            fontSize = 11.5.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
     if (showPw) {
         AlertDialog(

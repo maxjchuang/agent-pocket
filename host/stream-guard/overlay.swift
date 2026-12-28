@@ -1,5 +1,7 @@
 import Cocoa
 import CoreGraphics
+import Carbon
+import LocalAuthentication
 
 final class LockWindow: NSWindow {
     override var canBecomeKey: Bool { false }
@@ -14,6 +16,20 @@ clockFormat.dateFormat = "HH:mm"
 let dateFormat = DateFormatter()
 dateFormat.locale = Locale(identifier: "zh_CN")
 dateFormat.dateFormat = "M月d日 EEEE"
+
+let baseDir = NSString(string: "~/.agent-pocket").expandingTildeInPath
+
+func logLine(_ msg: String) {
+    let line = ISO8601DateFormatter().string(from: Date()) + " overlay: " + msg + "\n"
+    let path = baseDir + "/stream-guard.log"
+    if let h = FileHandle(forWritingAtPath: path) {
+        h.seekToEndOfFile()
+        h.write(line.data(using: .utf8)!)
+        h.closeFile()
+    } else {
+        try? line.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
 
 var clocks: [NSTextField] = []
 var dates: [NSTextField] = []
@@ -40,62 +56,130 @@ for screen in NSScreen.screens {
     // 自定义锁屏图片（手机上传到 ~/.agent-pocket/stream-guard-lock-image.jpg）
     let imgPath = NSString(string: "~/.agent-pocket/stream-guard-lock-image.jpg").expandingTildeInPath
     if let ui = NSImage(contentsOfFile: imgPath) {
+        // 有自定义图片：只显示图片本身，不显示时钟、日期、文字或锁图标。
         let iv = NSView(frame: content.bounds)
         iv.wantsLayer = true
         iv.layer?.contents = ui
         iv.layer?.contentsGravity = .resizeAspectFill
         iv.autoresizingMask = [.width, .height]
         content.addSubview(iv)
-        let dim = NSView(frame: content.bounds)
-        dim.wantsLayer = true
-        dim.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.38).cgColor
-        dim.autoresizingMask = [.width, .height]
-        content.addSubview(dim)
+        logLine("custom lock image shown")
+    } else {
+        // 没有指定图片时才显示默认的时钟/日期/文字锁屏。
+        if let img = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "已锁定") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 44, weight: .medium)
+            let iv = NSImageView(image: img.withSymbolConfiguration(cfg) ?? img)
+            iv.contentTintColor = NSColor(calibratedWhite: 0.9, alpha: 0.9)
+            iv.frame = NSRect(x: (w - 80) / 2, y: h * 0.56 + 190, width: 80, height: 72)
+            content.addSubview(iv)
+        }
+
+        let clock = NSTextField(labelWithString: clockFormat.string(from: Date()))
+        clock.font = NSFont.monospacedDigitSystemFont(ofSize: min(150, w * 0.09), weight: .semibold)
+        clock.textColor = .white
+        clock.alignment = .center
+        clock.frame = NSRect(x: 0, y: h * 0.56, width: w, height: min(170, w * 0.11))
+        content.addSubview(clock)
+        clocks.append(clock)
+
+        let date = NSTextField(labelWithString: dateFormat.string(from: Date()))
+        date.font = NSFont.systemFont(ofSize: 30, weight: .medium)
+        date.textColor = NSColor(calibratedWhite: 0.9, alpha: 0.9)
+        date.alignment = .center
+        date.frame = NSRect(x: 0, y: h * 0.56 - 48, width: w, height: 42)
+        content.addSubview(date)
+        dates.append(date)
+
+        let title = NSTextField(labelWithString: "此屏幕正在被隐藏")
+        title.font = NSFont.systemFont(ofSize: 26, weight: .semibold)
+        title.textColor = NSColor(calibratedWhite: 0.82, alpha: 1)
+        title.alignment = .center
+        title.frame = NSRect(x: 0, y: h * 0.26, width: w, height: 36)
+        content.addSubview(title)
+
+        let sub = NSTextField(labelWithString: "Agent Pocket 串流中 · 请用手机指纹解锁")
+        sub.font = NSFont.systemFont(ofSize: 17, weight: .regular)
+        sub.textColor = NSColor(calibratedWhite: 0.55, alpha: 1)
+        sub.alignment = .center
+        sub.frame = NSRect(x: 0, y: h * 0.26 - 34, width: w, height: 26)
+        content.addSubview(sub)
     }
-
-    if let img = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "已锁定") {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 44, weight: .medium)
-        let iv = NSImageView(image: img.withSymbolConfiguration(cfg) ?? img)
-        iv.contentTintColor = NSColor(calibratedWhite: 0.9, alpha: 0.9)
-        iv.frame = NSRect(x: (w - 80) / 2, y: h * 0.56 + 190, width: 80, height: 72)
-        content.addSubview(iv)
-    }
-
-    let clock = NSTextField(labelWithString: clockFormat.string(from: Date()))
-    clock.font = NSFont.monospacedDigitSystemFont(ofSize: min(150, w * 0.09), weight: .semibold)
-    clock.textColor = .white
-    clock.alignment = .center
-    clock.frame = NSRect(x: 0, y: h * 0.56, width: w, height: min(170, w * 0.11))
-    content.addSubview(clock)
-    clocks.append(clock)
-
-    let date = NSTextField(labelWithString: dateFormat.string(from: Date()))
-    date.font = NSFont.systemFont(ofSize: 30, weight: .medium)
-    date.textColor = NSColor(calibratedWhite: 0.9, alpha: 0.9)
-    date.alignment = .center
-    date.frame = NSRect(x: 0, y: h * 0.56 - 48, width: w, height: 42)
-    content.addSubview(date)
-    dates.append(date)
-
-    let title = NSTextField(labelWithString: "此屏幕正在被隐藏")
-    title.font = NSFont.systemFont(ofSize: 26, weight: .semibold)
-    title.textColor = NSColor(calibratedWhite: 0.82, alpha: 1)
-    title.alignment = .center
-    title.frame = NSRect(x: 0, y: h * 0.26, width: w, height: 36)
-    content.addSubview(title)
-
-    let sub = NSTextField(labelWithString: "Agent Pocket 串流中 · 请用手机指纹解锁")
-    sub.font = NSFont.systemFont(ofSize: 17, weight: .regular)
-    sub.textColor = NSColor(calibratedWhite: 0.55, alpha: 1)
-    sub.alignment = .center
-    sub.frame = NSRect(x: 0, y: h * 0.26 - 34, width: w, height: 26)
-    content.addSubview(sub)
 
     win.orderFrontRegardless()
 }
 
-// 锁屏遮罩期间隐藏宿主机鼠标指针（退出遮罩时由 stream_guard.kill_overlay 调 hostctl cursor show 恢复）
-CGDisplayHideCursor(CGMainDisplayID())
+// 宿主机本地解锁（权限高于手机）：按 ⌃⌥⌘U 触发系统 Touch ID / 密码验证。
+// 成功后在宿主机直接移除遮罩、恢复光标，并清除 relock 标记（之后断开不会再自动锁回）。
+let hotKeySignature: OSType = 0x4150554E // 'APUN'
+var hotKeyRef: EventHotKeyRef?
+var authInProgress = false
+
+func clearRelockAfterLocalUnlock() {
+    let statePath = baseDir + "/stream-guard-state.json"
+    if let data = FileManager.default.contents(atPath: statePath),
+       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        var next = obj
+        next["locked"] = false
+        next["relock"] = false
+        if let out = try? JSONSerialization.data(withJSONObject: next, options: [.prettyPrinted, .sortedKeys]) {
+            try? out.write(to: URL(fileURLWithPath: statePath))
+        }
+    }
+    try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-relock")
+}
+
+func requestLocalUnlock() {
+    guard !authInProgress else { return }
+    authInProgress = true
+    logLine("local unlock requested")
+    let ctx = LAContext()
+    ctx.localizedCancelTitle = "取消"
+    ctx.localizedFallbackTitle = "输入密码"
+    var err: NSError?
+    if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) {
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁宿主机屏幕") { success, error in
+            DispatchQueue.main.async {
+                authInProgress = false
+                if success {
+                    logLine("local unlock authenticated")
+                    clearRelockAfterLocalUnlock()
+                    try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-overlay.pid")
+                    CGDisplayShowCursor(CGMainDisplayID())
+                    exit(0)
+                } else {
+                    logLine("local unlock cancelled/failed: \(error?.localizedDescription ?? "")")
+                }
+            }
+        }
+    } else {
+        authInProgress = false
+        logLine("local unlock unavailable: \(err?.localizedDescription ?? "")")
+    }
+}
+
+func installLocalUnlockHotKey() {
+    let id = EventHotKeyID(signature: hotKeySignature, id: 1)
+    let status = RegisterEventHotKey(UInt32(kVK_ANSI_U), UInt32(cmdKey | optionKey | controlKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
+    logLine("register local unlock hotkey status=\(status)")
+    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(GetApplicationEventTarget(), { (_, event, _) -> OSStatus in
+        guard let event = event else { return noErr }
+        var hk = EventHotKeyID(signature: 0, id: 0)
+        GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
+        if hk.signature == hotKeySignature { requestLocalUnlock() }
+        return noErr
+    }, 1, &spec, nil, nil)
+}
+
+installLocalUnlockHotKey()
+
+// 等 App 真正启动完成后再隐藏宿主机鼠标指针；在 app.run() 之前调用会被 AppKit 重置为可见。
+NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: app, queue: .main) { _ in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        let rc = CGDisplayHideCursor(CGMainDisplayID())
+        logLine("hide host cursor rc=\(rc.rawValue)")
+    }
+}
 
 Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
     let now = Date()

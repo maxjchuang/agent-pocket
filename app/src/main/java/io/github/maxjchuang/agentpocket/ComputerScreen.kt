@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -475,6 +476,15 @@ private fun ScreenPane(app: AppState, server: Server) {
         onDispose { w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     LaunchedEffect(server.base) { runCatching { HostGuard.sync(server) } }
+    LaunchedEffect(state) {
+        // 宿主机本地解锁（⌃⌥⌘U）后状态文件会变，live 期间轮询同步，让手机页脚也及时显示「未锁定」。
+        if (state == "live") {
+            while (true) {
+                delay(2500)
+                runCatching { HostGuard.sync(server) }
+            }
+        }
+    }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
     fun beginStreamingFromIdle() {
         val act = activity ?: return
