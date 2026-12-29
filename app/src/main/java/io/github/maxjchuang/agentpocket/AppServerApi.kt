@@ -657,9 +657,17 @@ object AppServerApi {
                 }
                 "agentMessage" -> {
                     val ms = it.long("startedAtMs")
-                    agents.add(TranscriptEntry(role = "agent", at = if (ms > 0) ms / 1000.0 else 0.0,
-                        text = it.str("text"), final = true, id = it.str("id").ifBlank { null },
-                        questions = questionsOfAgentMessage(it)))
+                    val at = if (ms > 0) ms / 1000.0 else 0.0
+                    val phase = it.str("phase")
+                    val text = it.str("text")
+                    if (phase == "commentary") {
+                        // Codex 桌面版把过程里的 commentary 回复和工具调用一起折叠在「用时 X 秒」里；
+                        // 只有 final_answer 留在外面。之前全部当成 agent 顶层消息，导致折叠失效。
+                        if (text.isNotBlank()) works.add(WorkEntry(role = "text", text = text, at = at))
+                    } else {
+                        agents.add(TranscriptEntry(role = "agent", at = at, text = text, final = true,
+                            id = it.str("id").ifBlank { null }, questions = questionsOfAgentMessage(it)))
+                    }
                 }
                 else -> workEntryOf(it)?.let { works.add(it) }
             }
