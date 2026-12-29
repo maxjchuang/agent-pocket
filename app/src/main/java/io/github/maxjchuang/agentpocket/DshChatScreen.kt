@@ -73,16 +73,16 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val project = ses?.project ?: ""
     val hostName = app.server?.displayName ?: ""
     val messages = conv?.messages ?: emptyList()
-    val visible = messages
     val pending = conv?.pending ?: emptyList()
     val running = conv?.running == true
+    val groups = remember(messages, running) { dshTurnGroups(messages, running) }
     val listState = rememberLazyListState()
 
     BackHandler { app.threadId = null }
 
-    LaunchedEffect(visible.size, pending.size) {
-        if (visible.isNotEmpty()) {
-            runCatching { listState.scrollToItem((visible.size + pending.size).coerceAtLeast(0)) }
+    LaunchedEffect(groups.size, pending.size, groups.lastOrNull()?.process?.size) {
+        if (groups.isNotEmpty()) {
+            runCatching { listState.scrollToItem((groups.size + pending.size).coerceAtLeast(0)) }
         }
     }
 
@@ -218,30 +218,115 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                     )
                 }
             }
-            itemsIndexed(visible, key = { i, m -> m.id + "-" + i }) { _, m ->
-                when (m.role) {
-                    "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Text(
-                            m.text,
-                            fontSize = 14.5.sp,
-                            lineHeight = 22.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
-                        )
-                    }
-                    "thought" -> DshThoughtBlock(m)
-                    "tool" -> DshToolCard(m)
-                    else -> Column {
-                        MarkdownView(m.text)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { CopyButton(m.text) }
-                    }
-                }
-            }
+            itemsIndexed(groups, key = { _, g -> g.key }) { _, g -> DshTurnGroupView(g) }
             itemsIndexed(pending, key = { i, p -> "perm-$i-${p.requestId}" }) { _, p -> DshPermissionCard(p) }
             conv?.error?.let { e -> item(key = "err") { ErrorBanner(e) } }
             Dsh.error?.let { e ->
                 if (!Dsh.connected) item(key = "errdsh") { ErrorBanner("DeepSeek Harness：$e") }
+            }
+        }
+    }
+}
+
+private data class DshTurnGroup(
+    val key: String,
+    val user: DshMessage?,
+    val process: List<DshMessage>,
+    val replies: List<DshMessage>,
+    val live: Boolean,
+)
+
+/** 以 user 消息切分 turn；DSH 桌面版默认把 completed turn 的 thought/tool 收在“已完成”过程头里，agent 回复保持外露。 */
+private fun dshTurnGroups(messages: List<DshMessage>, running: Boolean): List<DshTurnGroup> {
+    val groups = ArrayList<DshTurnGroup>()
+    var user: DshMessage? = null
+    val process = ArrayList<DshMessage>()
+    val replies = ArrayList<DshMessage>()
+    fun flush() {
+        if (user != null || process.isNotEmpty() || replies.isNotEmpty()) {
+            val key = "g" + groups.size + "-" + (user?.id ?: process.firstOrNull()?.id ?: replies.firstOrNull()?.id ?: "")
+            groups.add(DshTurnGroup(key, user, process.toList(), replies.toList(), false))
+            user = null
+            process.clear()
+            replies.clear()
+        }
+    }
+    for (m in messages) {
+        if (m.role == "user") {
+            flush()
+            user = m
+        } else if (m.role == "thought" || m.role == "tool") {
+            process.add(m)
+        } else {
+            replies.add(m)
+        }
+    }
+    flush()
+    return if (running && groups.isNotEmpty()) {
+        groups.mapIndexed { i, g -> if (i == groups.lastIndex) g.copy(live = true) else g }
+    } else groups
+}
+
+@Composable
+private fun DshTurnGroupView(g: DshTurnGroup) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        g.user?.let { m ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    m.text,
+                    fontSize = 14.5.sp,
+                    lineHeight = 22.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
+                )
+            }
+        }
+        if (g.process.isNotEmpty()) {
+            if (g.live) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    g.process.forEach { m -> if (m.role == "thought") DshThoughtBlock(m) else DshToolCard(m) }
+                }
+            } else {
+                DshProcessFold(g)
+            }
+        }
+        g.replies.forEach { m ->
+            Column {
+                MarkdownView(m.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { CopyButton(m.text) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DshProcessFold(g: DshTurnGroup) {
+    var open by rememberSaveable(g.key) { mutableStateOf(false) }
+    val toolCount = g.process.count { it.role == "tool" }
+    val thoughtCount = g.process.count { it.role == "thought" }
+    val summary = buildList {
+        if (toolCount > 0) add("$toolCount 次工具调用")
+        if (thoughtCount > 0) add("$thoughtCount 段思考")
+    }.joinToString(" · ")
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = !open }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("›", fontSize = 13.sp, fontWeight = FontWeight(700), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.rotate(if (open) 90f else 0f))
+            Spacer(Modifier.width(5.dp))
+            Text("已完成", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (summary.isNotBlank()) {
+                Text(" · $summary", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.outline)
+            }
+        }
+        if (open) {
+            Column(
+                Modifier.padding(start = 17.dp, top = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                g.process.forEach { m -> if (m.role == "thought") DshThoughtBlock(m) else DshToolCard(m) }
             }
         }
     }
