@@ -6,8 +6,12 @@ import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -790,18 +794,37 @@ object AppServerApi {
         // app-server 的 thread/list 偶尔会把同一个 thread 返回两次（置顶/分组切换后见过）。
         // 直接拿去当 LazyColumn 的 key 会崩：Key "…" was already used。这里按 id 去重。
         val seenIds = HashSet<String>()
+        val threads = ArrayList<JSONObject>()
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val id = t.str("id")
             if (id.isBlank() || !seenIds.add(id)) continue
-            var lastTurn: JSONObject? = null
-            try {
-                val tl = AppServer.call(server, "thread/turns/list",
-                    JSONObject().put("threadId", id).put("limit", 1)
-                        .put("sortDirection", "desc").put("itemsView", "full"), 15_000)
-                lastTurn = tl.optJSONArray("data")?.optJSONObject(0)
-            } catch (_: Exception) {
+            threads.add(t)
+        }
+        // 高延迟 VPN（如飞连）下逐个取 turns 很容易超过外层 25s 超时；限制并发 6 路并行取。
+        val lastTurns = arrayOfNulls<JSONObject>(threads.size)
+        val sem = Semaphore(6)
+        coroutineScope {
+            threads.forEachIndexed { idx, t ->
+                launch {
+                    sem.withPermit {
+                        try {
+                            // 首页只需要最后一轮的状态/提问/最后动作；itemsView=summary 不展开全部工具项，
+                            // 对超大/卡住的历史 thread（如「富文本复制粘贴」）也能秒回，避免整页 state 超时。
+                            val tl = AppServer.call(server, "thread/turns/list",
+                                JSONObject().put("threadId", t.str("id")).put("limit", 1)
+                                    .put("sortDirection", "desc").put("itemsView", "summary"), 8_000)
+                            lastTurns[idx] = tl.optJSONArray("data")?.optJSONObject(0)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
+        }
+        for (i in threads.indices) {
+            val t = threads[i]
+            val id = t.str("id")
+            val lastTurn = lastTurns[i]
             val cwd = t.strOrNull("cwd")
             val rec = t.long("recencyAt").let { if (it > 0) it else t.long("updatedAt") }
             val qs = questionsOfTurn(lastTurn)

@@ -370,7 +370,8 @@ private fun MeWatchdogCard(app: AppState) {
                 message = null
                 scope.launch {
                     try {
-                        val rec = Api.watchdogLookup(app.watchdogUrl, app.server?.token ?: "")
+                        val rec = app.bestWatchdogRecord()
+                        if (rec == null) throw IllegalStateException("没有可用的看门狗记录")
                         lookup = rec
                         val changed = app.applyWatchdog(rec)
                         message = if (changed) "已按看门狗切到 ${rec.ip}" else "Mac 现在在 ${rec.ip}（已是当前地址）"

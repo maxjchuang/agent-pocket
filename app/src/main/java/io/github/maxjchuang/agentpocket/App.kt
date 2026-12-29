@@ -72,13 +72,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetSocketAddress
+import java.net.Socket
 
 /** 一条会话 + 它属于哪台主机（v2.9：首页/会话是跨主机聚合视图）。 */
 data class HostSession(val server: Server, val item: SessionItem) {
@@ -340,9 +344,12 @@ class AppState(context: Context) {
         if (now - lastWatchdogTry < 30_000) return
         lastWatchdogTry = now
         try {
-            val rec = Api.watchdogLookup(url, s.token)
-            val base = "ws://${rec.ip}:${rec.codexPort}"
-            if (rec.ip.isNotBlank() && base != s.base) {
+            for (rec in watchdogRecords(url, s.token)) {
+                val base = "ws://${rec.ip}:${rec.codexPort}"
+                if (rec.ip.isBlank() || base == s.base) continue
+                // 手机飞连全局模式会把热点网段（10.214.x）也接管进 tun0，此时只有 VPN IP 可达；
+                // 反之手机没开 VPN 时热点 IP 可达而 VPN IP 不可达。TCP 探测后再切，避免来回跳。
+                if (!portReachable(rec.ip, rec.codexPort)) continue
                 val ns = s.copy(base = base)
                 store.add(ns)
                 server = ns
@@ -352,9 +359,38 @@ class AppState(context: Context) {
                 error = null
                 loading = false
                 busy = false
+                lastWatchdogTry = System.currentTimeMillis()
+                break
             }
         } catch (_: Exception) {
         }
+    }
+
+    /** 看门狗同时记录 mac（en0 热点/办公网 IP）和 mac-vpn（飞连 utun IP）；VPN 记录只接受 3 分钟内的。 */
+    private suspend fun watchdogRecords(url: String, token: String): List<WatchdogRecord> {
+        val out = ArrayList<WatchdogRecord>()
+        val primary = try { Api.watchdogLookup(url, token, "mac") } catch (_: Exception) { null }
+        if (primary != null && primary.ip.isNotBlank()) out.add(primary)
+        val vpn = try { Api.watchdogLookup(url, token, "mac-vpn") } catch (_: Exception) { null }
+        if (vpn != null && vpn.ip.isNotBlank() && vpn.ageSec <= 180) out.add(vpn)
+        return out
+    }
+
+    private suspend fun portReachable(ip: String, port: Int): Boolean = withContext(Dispatchers.IO) {
+        try {
+            Socket().use { it.connect(InetSocketAddress(ip, port), 800); true }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 手动「查询 Mac 地址」用：优先返回当前手机网络实际可达的看门狗记录（热点 IP 或 VPN IP）。 */
+    suspend fun bestWatchdogRecord(): WatchdogRecord? {
+        val url = watchdogUrl.trim().trimEnd('/')
+        if (url.isEmpty()) return null
+        val s = server ?: return null
+        val recs = watchdogRecords(url, s.token)
+        return recs.firstOrNull { portReachable(it.ip, it.codexPort) } ?: recs.firstOrNull()
     }
 
     /** 把当前电脑的地址改成看门狗记录里的 IP（同一台 Mac，token 不变）。 */
