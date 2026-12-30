@@ -12,6 +12,8 @@ data class Server(val base: String, val token: String, val name: String = "") {
             ?: base.removePrefix("ws://").removePrefix("wss://").removePrefix("http://").removePrefix("https://").trimEnd('/')
     }
     val host: String get() = Uri.parse(base).host ?: base
+    /** 同一台机器的稳定身份：token 不随 IP 变化；没有 token 时才退回名字/地址。 */
+    val machineKey: String get() = token.ifBlank { name.ifBlank { base } }
 }
 
 /** 屏幕串流（内嵌 Moonlight）画质设置。bitrateKbps 与 Moonlight 一致用 kbps；codec = auto/h264/hevc。 */
@@ -37,6 +39,7 @@ class Store(context: Context) {
 
     init {
         migrateLegacyHttp()
+        collapseMachines()
         // 从旧版 WebView App 迁过来：它把上次地址存在 last_url 里（带 ?token=）。
         // 同一个 prefs 名、同一个包名，覆盖安装后直接沿用，不用重新扫码。
         if (servers().isEmpty()) {
@@ -62,6 +65,33 @@ class Store(context: Context) {
         return out
     }
 
+    /**
+     * 同一台机器（同一个 token）只保留一个地址；历史 IP 不再堆积。
+     * 当前地址若在这组旧记录里，优先保留当前地址，否则保留第一条。
+     */
+    private fun collapseMachines() {
+        val list = servers()
+        if (list.size <= 1) return
+        val curBase = prefs.getString("current", null)
+        val groups = LinkedHashMap<String, Server>()
+        for (s in list) {
+            val key = s.machineKey
+            val old = groups[key]
+            if (old == null) {
+                groups[key] = s
+            } else {
+                val chosen = if (s.base == curBase && old.base != curBase) s else old
+                groups[key] = chosen.copy(name = old.name.ifBlank { s.name })
+            }
+        }
+        val collapsed = groups.values.toList()
+        if (collapsed.size != list.size) save(collapsed)
+        if (!curBase.isNullOrBlank() && collapsed.none { it.base == curBase }) {
+            val first = collapsed.firstOrNull()
+            if (first != null) prefs.edit().putString("current", first.base).apply()
+        }
+    }
+
     private fun save(list: List<Server>) {
         val arr = JSONArray()
         for (s in list) arr.put(JSONObject().put("base", s.base).put("token", s.token).put("name", s.name))
@@ -75,12 +105,12 @@ class Store(context: Context) {
 
     fun add(s: Server) {
         val list = servers().toMutableList()
-        val idx = list.indexOfFirst { it.base == s.base }
-        if (idx >= 0) {
-            list[idx] = s.copy(name = s.name.ifBlank { list[idx].name })
-        } else {
-            list.add(0, s)
-        }
+        val key = s.machineKey
+        val same = list.filter { it.machineKey == key }
+        val name = s.name.ifBlank { same.firstOrNull { it.name.isNotBlank() }?.name ?: "" }
+        // 同一台机器换 IP：替换旧地址，而不是再追加一条历史 IP。
+        list.removeAll { it.machineKey == key }
+        list.add(0, s.copy(name = name))
         save(list)
         prefs.edit().putString("current", s.base).apply()
     }
@@ -98,7 +128,21 @@ class Store(context: Context) {
     }
 
     fun rename(s: Server, name: String) {
-        val list = servers().map { if (it.base == s.base) it.copy(name = name) else it }
+        val list = servers().map { if (it.machineKey == s.machineKey) it.copy(name = name) else it }
+        save(list)
+    }
+
+    /** app-server 的 initialize 带 platformOs；只给没起名的机器一个默认称呼（Mac / Devbox / Windows）。 */
+    fun autoName(s: Server, platformOs: String) {
+        val label = when (platformOs.lowercase()) {
+            "macos" -> "Mac"
+            "linux" -> "Devbox"
+            "windows" -> "Windows"
+            else -> return
+        }
+        val list = servers().map {
+            if (it.machineKey == s.machineKey && it.name.isBlank()) it.copy(name = label) else it
+        }
         save(list)
     }
 
@@ -239,7 +283,7 @@ fun parseServerUrl(raw: String): Server? {
     val port = if (uri.port > 0) uri.port else 3199
     val token = uri.getQueryParameter("token") ?: ""
     if (token.isEmpty()) return null
-    return Server("$scheme://$host:$port", token)
+    return Server("$scheme://$host:$port", token, uri.getQueryParameter("name") ?: "")
 }
 
 /** 把只有 host 的地址（不带 token）规范成 base。 */

@@ -158,7 +158,7 @@ class AppState(context: Context) {
     }
 
     /* ---------- 连接 / 会话 / 页面 ---------- */
-    var server by mutableStateOf(store.current())
+    var server by mutableStateOf(store.current() ?: store.servers().firstOrNull())
     var state by mutableStateOf<StateData?>(null)
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
@@ -171,7 +171,7 @@ class AppState(context: Context) {
     var paused by mutableStateOf(false)   // 我的 → 电脑与连接 →「断开」
 
     /* ---------- v2.9：主机范围 / 多主机聚合 ---------- */
-    var hostScope by mutableStateOf(store.hostScope())     // "all" 或 Server.base
+    var hostScope by mutableStateOf(store.current()?.base ?: store.servers().firstOrNull()?.base ?: "all")
     var hostStates by mutableStateOf<Map<String, StateData>>(emptyMap())
     var hostOnline by mutableStateOf<Map<String, Boolean>>(emptyMap())
     var hostErrors by mutableStateOf<Map<String, String>>(emptyMap())
@@ -318,17 +318,46 @@ class AppState(context: Context) {
                     }
                 }.awaitAll()
             }
+            // 自动选一台能连上的机器：当前机器优先，否则用保存的其他机器；不需要用户记 IP。
+            var cur = server
+            if (cur == null || !ok.containsKey(cur.base)) {
+                val fallback = list.firstOrNull { ok.containsKey(it.base) }
+                if (fallback != null) {
+                    AppServer.reset()
+                    store.setCurrent(fallback.base)
+                    server = fallback
+                    hostScope = fallback.base
+                    store.setHostScope(fallback.base)
+                    cur = fallback
+                    state = ok[fallback.base]
+                    error = null
+                } else if (cur != null) {
+                    // 保存的地址都不通：再问 devbox 看门狗有没有这台 Mac 的新地址。
+                    maybeWatchdogRecover(cur)
+                    cur = server
+                }
+            }
+            // 同一 token 的历史 IP 已由 Store 合并；再清掉其他确认连不上的旧记录。
+            val keep = server?.base
+            for (s in list) {
+                if (!ok.containsKey(s.base) && s.base != keep) store.remove(s.base)
+            }
+            // 刷新当前机器名字（initialize 可能刚自动命名 Mac/Devbox），并固定单机范围。
+            val fresh = store.servers()
+            cur = server?.let { now -> fresh.firstOrNull { it.base == now.base } } ?: cur
+            if (cur != null) {
+                server = cur
+                if (hostScope != cur.base) {
+                    hostScope = cur.base
+                    store.setHostScope(cur.base)
+                }
+            }
             hostStates = ok
-            hostOnline = list.associate { it.base to ok.containsKey(it.base) }
+            hostOnline = fresh.associate { it.base to ok.containsKey(it.base) }
             hostErrors = errs
             updatedAt = System.currentTimeMillis()
-            val cur = server
             state = cur?.let { ok[it.base] }
-            error = if (hostScope == "all") null else cur?.let { errs[it.base] }
-            if (cur != null && !ok.containsKey(cur.base)) {
-                // 连不上当前电脑：看看是不是 Mac 换了 IP（只在当前范围不是 all 时自动切）
-                if (hostScope != "all") maybeWatchdogRecover(cur)
-            }
+            error = if (cur == null) null else if (ok.containsKey(cur.base)) null else errs[cur.base]
         } finally {
             loading = false
             busy = false
@@ -457,6 +486,16 @@ class AppState(context: Context) {
             state = null
             error = null
         }
+    }
+
+    /** 给一台机器起名；同一 token 的所有地址共享这个名字。 */
+    fun renameMachine(base: String, name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        val target = store.servers().firstOrNull { it.base == base } ?: return
+        store.rename(target, n)
+        val updated = store.servers().firstOrNull { it.base == base } ?: return
+        if (server?.base == base) server = updated
     }
 
     /** 打开对话；hostBase 用来从聚合列表里打开别的主机的会话。 */
@@ -723,15 +762,8 @@ private fun DrawerContent(app: AppState, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(18.dp))
-            DrawerSectionLabel("主机")
+            DrawerSectionLabel("电脑")
 
-            DrawerHostRow(
-                selected = app.hostScope == "all",
-                title = "全部主机",
-                online = null,
-                onClick = { app.chooseHostScope("all"); app.showToast("全部主机"); onClose() },
-                leadingIcon = Icons.Rounded.GridView,
-            )
             servers.forEach { s ->
                 val on = app.hostOnline[s.base]
                 DrawerHostRow(

@@ -331,9 +331,11 @@ object AppServer {
             c.ws = socket
             try {
                 withTimeout(timeoutMs) { opened.await() }
-                rawCall(c, "initialize",
+                val init = rawCall(c, "initialize",
                     JSONObject().put("clientInfo", JSONObject().put("name", "agent-pocket").put("version", "2.2.0")),
                     timeoutMs)
+                val platformOs = init.optString("platformOs")
+                if (platformOs.isNotBlank()) StoreHolder.store?.autoName(c.server, platformOs)
                 try {
                     socket.send(JSONObject().put("jsonrpc", "2.0").put("method", "initialized").put("params", JSONObject()).toString())
                 } catch (_: Exception) {}

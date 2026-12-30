@@ -65,6 +65,7 @@ import java.net.Socket
 @Composable
 fun MeScreen(app: AppState) {
     var adding by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Server?>(null) }
     if (adding) {
         ConnectScreen(app, onCancel = { adding = false })
         return
@@ -148,6 +149,7 @@ fun MeScreen(app: AppState) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MeGhostButton("断开") { app.disconnect() }
+                        MeGhostButton("改名") { renaming = current }
                         MeSolidButton("重新连接") {
                             app.reconnect()
                             scope.launch { app.refreshState() }
@@ -170,6 +172,8 @@ fun MeScreen(app: AppState) {
                         Text(s.displayName, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${if (on) "在线" else "离线"} · $count 个会话", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Text("改名", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { renaming = s }.padding(horizontal = 8.dp, vertical = 6.dp))
                     MePill(if (on) "在线" else "离线", green = on)
                 }
             }
@@ -182,7 +186,7 @@ fun MeScreen(app: AppState) {
                 Text("›", fontSize = 15.sp, color = MaterialTheme.colorScheme.outline)
             }
             Text(
-                "要切换连哪台电脑，请在左侧抽屉的「主机」里选。",
+                "Agent Pocket 会自动连接当前可用的电脑；每台电脑只保留一个最新 IP，不需要手动记地址。",
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
@@ -257,6 +261,31 @@ fun MeScreen(app: AppState) {
                     modifier = Modifier.padding(bottom = 10.dp),
                 )
             }
+        }
+        renaming?.let { target ->
+            var text by remember(target.base) { mutableStateOf(target.displayName) }
+            AlertDialog(
+                onDismissRequest = { renaming = null },
+                title = { Text("给这台电脑起名") },
+                text = {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        label = { Text("名字（例如 Mac / Devbox）") },
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val n = text.trim()
+                        if (n.isNotEmpty()) {
+                            app.renameMachine(target.base, n)
+                            renaming = null
+                        }
+                    }) { Text("保存") }
+                },
+                dismissButton = { TextButton(onClick = { renaming = null }) { Text("取消") } },
+            )
         }
     }
 }
