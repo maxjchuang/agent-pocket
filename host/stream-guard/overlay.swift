@@ -50,6 +50,27 @@ var cursorHidden = false
 var lastPhysicalMouseAt = Date.distantPast
 var mouseTap: CFMachPort?
 
+/// CGDisplayHideCursor 只对前台 App 生效；overlay 是 accessory/后台窗口，必须先用
+/// SkyLight 的 SetsCursorInBackground 连接属性，否则 hide 调用返回成功但指针仍然可见。
+func enableBackgroundCursorHide() {
+    guard let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW) else {
+        logLine("SkyLight dlopen failed: \(String(cString: dlerror()))")
+        return
+    }
+    typealias MainFn = @convention(c) () -> UInt32
+    typealias SetFn = @convention(c) (UInt32, UInt32, CFString, CFTypeRef) -> CGError
+    guard let mainSym = dlsym(h, "CGSMainConnectionID"),
+          let setSym = dlsym(h, "CGSSetConnectionProperty") else {
+        logLine("SkyLight cursor symbols missing")
+        return
+    }
+    let mainFn = unsafeBitCast(mainSym, to: MainFn.self)
+    let setFn = unsafeBitCast(setSym, to: SetFn.self)
+    let cid = mainFn()
+    let err = setFn(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    logLine("SetsCursorInBackground err=\(err.rawValue)")
+}
+
 /// 在所有活动显示器上隐藏/显示指针。宿主机串流时通常是多屏镜像，只对主屏调用
 /// CGDisplayHideCursor 会让另一块屏幕上的鼠标指针仍然可见。
 func setCursorHidden(_ hidden: Bool) {
@@ -66,6 +87,12 @@ func setCursorHidden(_ hidden: Bool) {
         CGDisplayHideCursor(CGMainDisplayID())
     } else {
         CGDisplayShowCursor(CGMainDisplayID())
+    }
+    if !hidden {
+        // 后台 App 的 show 有时要等下一次鼠标移动才真正画出来；warp 到当前位置强制刷新。
+        if let ev = CGEvent(source: nil) {
+            CGWarpMouseCursorPosition(ev.location)
+        }
     }
     cursorHidden = hidden
     logLine("cursor \(hidden ? "hidden" : "shown") on \(max(actual, 1)) display(s)")
@@ -209,6 +236,7 @@ for screen in NSScreen.screens {
 }
 
 // 默认隐藏指针和退出按钮；等真实鼠标输入再显示。
+enableBackgroundCursorHide()
 setLockUi(false)
 
 // 宿主机本地退出：按 ⌃⌥⌘U / Esc / 点击遮罩按钮都只是退出遮罩并回到 macOS 系统锁屏，
