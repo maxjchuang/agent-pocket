@@ -4,9 +4,17 @@ import Carbon
 import LocalAuthentication
 
 final class LockWindow: NSWindow {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
+
+final class ActionTarget: NSObject {
+    private let action: () -> Void
+    init(_ action: @escaping () -> Void) { self.action = action }
+    @objc func fire() { action() }
+}
+
+let localUnlockTarget = ActionTarget { requestLocalUnlock() }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -45,7 +53,8 @@ for screen in NSScreen.screens {
     win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
     win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     win.sharingType = .none
-    win.ignoresMouseEvents = true
+    win.ignoresMouseEvents = false
+    win.acceptsMouseMovedEvents = true
     // Sunshine 的 macOS ScreenCaptureKit 采集器会按标题 + 空 bundle id 排除系统隐私指示器窗口；
     // 用同样的特征让锁屏遮罩不进入手机串流（本程序是裸可执行文件，bundle id 为空）。
     win.title = "StatusIndicator"
@@ -105,6 +114,28 @@ for screen in NSScreen.screens {
         content.addSubview(sub)
     }
 
+    // 宿主机本地退出入口：不再只靠隐藏的 ⌃⌥⌘U 热键。按钮 + Esc 都触发系统 Touch ID/密码验证。
+    let unlockButton = NSButton(title: "退出串流锁屏", target: localUnlockTarget, action: #selector(ActionTarget.fire))
+    unlockButton.isBordered = false
+    unlockButton.wantsLayer = true
+    unlockButton.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.82).cgColor
+    unlockButton.layer?.cornerRadius = 24
+    unlockButton.layer?.masksToBounds = true
+    unlockButton.contentTintColor = .white
+    unlockButton.font = NSFont.systemFont(ofSize: 18, weight: .medium)
+    unlockButton.frame = NSRect(x: (w - 240) / 2, y: 60, width: 240, height: 48)
+    unlockButton.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+    unlockButton.keyEquivalent = "\u{1b}"
+    content.addSubview(unlockButton)
+
+    let unlockHint = NSTextField(labelWithString: "按 Esc 或点击按钮，在本机退出串流锁屏")
+    unlockHint.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+    unlockHint.textColor = NSColor(calibratedWhite: 0.78, alpha: 0.95)
+    unlockHint.alignment = .center
+    unlockHint.frame = NSRect(x: 0, y: 30, width: w, height: 20)
+    unlockHint.autoresizingMask = [.width, .maxYMargin]
+    content.addSubview(unlockHint)
+
     win.orderFrontRegardless()
 }
 
@@ -112,6 +143,7 @@ for screen in NSScreen.screens {
 // 成功后在宿主机直接移除遮罩、恢复光标，并清除 relock 标记（之后断开不会再自动锁回）。
 let hotKeySignature: OSType = 0x4150554E // 'APUN'
 var hotKeyRef: EventHotKeyRef?
+var hotKeyRefEsc: EventHotKeyRef?
 var authInProgress = false
 
 func clearRelockAfterLocalUnlock() {
@@ -161,6 +193,10 @@ func installLocalUnlockHotKey() {
     let id = EventHotKeyID(signature: hotKeySignature, id: 1)
     let status = RegisterEventHotKey(UInt32(kVK_ANSI_U), UInt32(cmdKey | optionKey | controlKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
     logLine("register local unlock hotkey status=\(status)")
+    // Esc 也可退出（无需记住组合键）；按钮点击同样走 requestLocalUnlock。
+    let escId = EventHotKeyID(signature: hotKeySignature, id: 2)
+    let escStatus = RegisterEventHotKey(UInt32(kVK_Escape), 0, escId, GetApplicationEventTarget(), 0, &hotKeyRefEsc)
+    logLine("register esc unlock hotkey status=\(escStatus)")
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(GetApplicationEventTarget(), { (_, event, _) -> OSStatus in
         guard let event = event else { return noErr }
@@ -173,11 +209,23 @@ func installLocalUnlockHotKey() {
 
 installLocalUnlockHotKey()
 
-// 等 App 真正启动完成后再隐藏宿主机鼠标指针；在 app.run() 之前调用会被 AppKit 重置为可见。
-NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: app, queue: .main) { _ in
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-        let rc = CGDisplayHideCursor(CGMainDisplayID())
-        logLine("hide host cursor rc=\(rc.rawValue)")
+// 宿主机上要能看见并点击“退出串流锁屏”按钮：鼠标移动时显示指针，静止 2.5 秒后隐藏（保持串流画面干净）。
+var cursorHidden = false
+var lastMouse = NSEvent.mouseLocation
+var lastMoveAt = Date()
+CGDisplayShowCursor(CGMainDisplayID())
+Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+    let p = NSEvent.mouseLocation
+    if abs(p.x - lastMouse.x) > 1 || abs(p.y - lastMouse.y) > 1 {
+        lastMouse = p
+        lastMoveAt = Date()
+        if cursorHidden {
+            CGDisplayShowCursor(CGMainDisplayID())
+            cursorHidden = false
+        }
+    } else if !cursorHidden && Date().timeIntervalSince(lastMoveAt) > 2.5 {
+        CGDisplayHideCursor(CGMainDisplayID())
+        cursorHidden = true
     }
 }
 
