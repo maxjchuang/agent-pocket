@@ -466,13 +466,15 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         blocks.forEach { block ->
             when (block) {
-                is MdBlock.Heading -> Text(
-                    inlineString(block.text, cs.onSurface, cs.surfaceVariant, cs.primary),
-                    fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; 3 -> 17.sp; else -> 16.sp },
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 26.sp,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                is MdBlock.Heading -> SelectionContainer {
+                    Text(
+                        inlineString(block.text, cs.onSurface, cs.surfaceVariant, cs.primary),
+                        fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; 3 -> 17.sp; else -> 16.sp },
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 26.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 is MdBlock.Paragraph -> SelectionContainer {
                     Text(
                         inlineString(block.text, cs.onSurface, cs.surfaceVariant, cs.primary),
@@ -482,28 +484,32 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
                     )
                 }
                 is MdBlock.Code -> CodeBlock(block.code, block.lang, compact = compact)
-                is MdBlock.ListItem -> Row(Modifier.padding(start = (block.indent * 14).dp)) {
-                    Text(block.marker, fontSize = bodySize, lineHeight = lineHeight, color = cs.onSurfaceVariant, modifier = Modifier.width(22.dp))
-                    Text(
-                        inlineString(block.text, cs.onSurface, cs.surfaceVariant, cs.primary),
-                        fontSize = bodySize,
-                        lineHeight = lineHeight,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
+                is MdBlock.ListItem -> SelectionContainer {
+                    Row(Modifier.padding(start = (block.indent * 14).dp)) {
+                        Text(block.marker, fontSize = bodySize, lineHeight = lineHeight, color = cs.onSurfaceVariant, modifier = Modifier.width(22.dp))
+                        Text(
+                            inlineString(block.text, cs.onSurface, cs.surfaceVariant, cs.primary),
+                            fontSize = bodySize,
+                            lineHeight = lineHeight,
+                            color = cs.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-                is MdBlock.Quote -> Row {
-                    Surface(Modifier.width(3.dp).padding(vertical = 2.dp), color = cs.outlineVariant) { Spacer(Modifier.width(3.dp)) }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        inlineString(block.text, cs.onSurfaceVariant, cs.surfaceVariant, cs.primary),
-                        fontSize = bodySize,
-                        lineHeight = lineHeight,
-                        fontStyle = FontStyle.Italic,
-                        color = cs.onSurfaceVariant,
-                    )
+                is MdBlock.Quote -> SelectionContainer {
+                    Row {
+                        Surface(Modifier.width(3.dp).padding(vertical = 2.dp), color = cs.outlineVariant) { Spacer(Modifier.width(3.dp)) }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            inlineString(block.text, cs.onSurfaceVariant, cs.surfaceVariant, cs.primary),
+                            fontSize = bodySize,
+                            lineHeight = lineHeight,
+                            fontStyle = FontStyle.Italic,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
                 }
-                is MdBlock.Table -> MarkdownTable(block.rows, compact)
+                is MdBlock.Table -> SelectionContainer { MarkdownTable(block.rows, compact) }
                 is MdBlock.Image -> MarkdownImage(block.url, block.alt, compact)
                 is MdBlock.Directive -> {
                     val title = Regex("title=\"([^\"]*)\"").find(block.attrs)?.groupValues?.get(1)?.trim().orEmpty()
@@ -511,16 +517,18 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier, compact: Boolean =
                         "browser-complete" -> "浏览器"
                         else -> block.name
                     }
-                    Surface(shape = RoundedCornerShape(999.dp), color = cs.surfaceVariant, modifier = Modifier) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(StateColors.done))
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
-                            if (title.isNotBlank()) {
-                                Text(" · $title", fontSize = 11.5.sp, color = cs.onSurface, maxLines = 2)
+                    SelectionContainer {
+                        Surface(shape = RoundedCornerShape(999.dp), color = cs.surfaceVariant, modifier = Modifier) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(StateColors.done))
+                                Spacer(Modifier.width(6.dp))
+                                Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
+                                if (title.isNotBlank()) {
+                                    Text(" · $title", fontSize = 11.5.sp, color = cs.onSurface, maxLines = 2)
+                                }
                             }
                         }
                     }

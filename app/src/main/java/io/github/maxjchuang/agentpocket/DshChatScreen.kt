@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -411,14 +412,16 @@ private fun DshTurnGroupView(g: DshTurnGroup) {
         g.user?.let { m ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                 if (m.text.isNotBlank()) {
-                    Text(
-                        m.text,
-                        fontSize = 14.5.sp,
-                        lineHeight = 22.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
-                    )
+                    SelectionContainer {
+                        Text(
+                            m.text,
+                            fontSize = 14.5.sp,
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
+                        )
+                    }
                 }
                 if (m.images.isNotEmpty()) DshMessageImages(m, Modifier.widthIn(max = 288.dp))
             }

@@ -90,6 +90,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -642,12 +646,30 @@ private fun AgentBlock(app: AppState, e: TranscriptEntry) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (e.text.isNotBlank()) {
             MarkdownView(e.text)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val t = formatMessageTime(e.at)
+                if (t.isNotBlank()) {
+                    Text(t, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 CopyButton(e.text)
             }
         }
         e.changes?.let { ChangesCard(app, it) }
     }
+}
+
+/** 消息时间：当天只显示 HH:mm（跟随系统 12/24 小时制），跨天带月日。 */
+private fun formatMessageTime(at: Double): String {
+    if (at <= 0.0) return ""
+    val ms = (at * 1000.0).toLong()
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = ms }
+    val sameDay = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "H:mm" else "M月d日 H:mm"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(ms))
 }
 
 @Composable
