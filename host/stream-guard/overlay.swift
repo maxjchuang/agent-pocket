@@ -50,6 +50,27 @@ var cursorHidden = false
 var lastPhysicalMouseAt = Date.distantPast
 var mouseTap: CFMachPort?
 
+/// 在所有活动显示器上隐藏/显示指针。宿主机串流时通常是多屏镜像，只对主屏调用
+/// CGDisplayHideCursor 会让另一块屏幕上的鼠标指针仍然可见。
+func setCursorHidden(_ hidden: Bool) {
+    var count: UInt32 = 0
+    CGGetActiveDisplayList(0, nil, &count)
+    var displays = [CGDirectDisplayID](repeating: 0, count: Int(max(count, 1)))
+    var actual: UInt32 = count
+    let err = CGGetActiveDisplayList(count, &displays, &actual)
+    if err == .success && actual > 0 {
+        for d in displays.prefix(Int(actual)) {
+            if hidden { CGDisplayHideCursor(d) } else { CGDisplayShowCursor(d) }
+        }
+    } else if hidden {
+        CGDisplayHideCursor(CGMainDisplayID())
+    } else {
+        CGDisplayShowCursor(CGMainDisplayID())
+    }
+    cursorHidden = hidden
+    logLine("cursor \(hidden ? "hidden" : "shown") on \(max(actual, 1)) display(s)")
+}
+
 /// 只有真实鼠标（HID 来源，eventSourceUnixProcessID == 0）才能唤出退出按钮和指针。
 /// Moonlight/Sunshine 的虚拟鼠标来自注入进程（PID 非 0），必须隐藏指针和按钮，
 /// 否则宿主机锁屏画面上会看到手机操作产生的鼠标在动。
@@ -62,13 +83,9 @@ func setLockUi(_ visible: Bool) {
     for w in buttonWindows { w.ignoresMouseEvents = !visible }
     for h in hintLabels { h.isHidden = !visible }
     if visible {
-        if cursorHidden {
-            CGDisplayShowCursor(CGMainDisplayID())
-            cursorHidden = false
-        }
+        if cursorHidden { setCursorHidden(false) }
     } else if !cursorHidden {
-        CGDisplayHideCursor(CGMainDisplayID())
-        cursorHidden = true
+        setCursorHidden(true)
     }
 }
 
@@ -213,7 +230,7 @@ func markOverlayGoneAfterLocalExit() {
         }
     }
     try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-overlay.pid")
-    CGDisplayShowCursor(CGMainDisplayID())
+    setCursorHidden(false)
     exit(0)
 }
 
@@ -315,10 +332,7 @@ func installMouseSourceTap() {
         // 至少不会在锁屏画面上看到虚拟鼠标移动。
         logLine("mouse source tap unavailable; fallback to always-show exit with cursor hidden")
         setLockUi(true)
-        if !cursorHidden {
-            CGDisplayHideCursor(CGMainDisplayID())
-            cursorHidden = true
-        }
+        if !cursorHidden { setCursorHidden(true) }
     }
 }
 installMouseSourceTap()
