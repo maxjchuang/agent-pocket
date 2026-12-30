@@ -76,26 +76,19 @@ func enableBackgroundCursorHide() {
 func setCursorHidden(_ hidden: Bool) {
     var count: UInt32 = 0
     CGGetActiveDisplayList(0, nil, &count)
-    var displays = [CGDirectDisplayID](repeating: 0, count: Int(max(count, 1)))
-    var actual: UInt32 = count
-    let err = CGGetActiveDisplayList(count, &displays, &actual)
-    if err == .success && actual > 0 {
-        for d in displays.prefix(Int(actual)) {
-            if hidden { CGDisplayHideCursor(d) } else { CGDisplayShowCursor(d) }
-        }
-    } else if hidden {
+    // CGDisplayHideCursor/ShowCursor 的 display 参数实际被忽略，隐藏计数是全局的；
+    // 只调用一次，避免多屏时多次增减计数导致 hide/show 不平衡。
+    if hidden {
         CGDisplayHideCursor(CGMainDisplayID())
     } else {
         CGDisplayShowCursor(CGMainDisplayID())
-    }
-    if !hidden {
         // 后台 App 的 show 有时要等下一次鼠标移动才真正画出来；warp 到当前位置强制刷新。
         if let ev = CGEvent(source: nil) {
             CGWarpMouseCursorPosition(ev.location)
         }
     }
     cursorHidden = hidden
-    logLine("cursor \(hidden ? "hidden" : "shown") on \(max(actual, 1)) display(s)")
+    logLine("cursor \(hidden ? "hidden" : "shown") on \(max(count, 1)) display(s)")
 }
 
 /// 只有真实鼠标（HID 来源，eventSourceUnixProcessID == 0）才能唤出退出按钮和指针。
