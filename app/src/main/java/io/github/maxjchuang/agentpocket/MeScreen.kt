@@ -73,7 +73,6 @@ fun MeScreen(app: AppState) {
     val scope = rememberCoroutineScope()
     val servers = app.store.servers()
     val current = app.server
-    val dark = LocalAppDark.current
     var sunshineOnline by remember { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(current?.base) {
@@ -105,8 +104,8 @@ fun MeScreen(app: AppState) {
                 Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                listOf("light" to "浅色", "dark" to "深色").forEach { (key, label) ->
-                    val on = (key == "dark") == dark
+                listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (key, label) ->
+                    val on = app.themeMode == key
                     Box(
                         Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent)

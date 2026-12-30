@@ -701,7 +701,11 @@ private fun MainScaffold(app: AppState) {
 private fun DrawerContent(app: AppState, onClose: () -> Unit) {
     val servers = app.store.servers()
     val onlineCount = servers.count { app.hostOnline[it.base] == true }
-    val dark = LocalAppDark.current
+    val themeLabel = when (app.themeMode) {
+        "light" -> "浅色"
+        "dark" -> "深色"
+        else -> "跟随系统"
+    }
     Surface(
         modifier = Modifier.fillMaxHeight().width(300.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -741,8 +745,18 @@ private fun DrawerContent(app: AppState, onClose: () -> Unit) {
 
             DrawerSectionLabel("其他")
             DrawerActionRow("设置", icon = Icons.Rounded.Settings) { app.tab = 3; onClose() }
-            DrawerActionRow("外观", trailing = if (dark) "深色 ›" else "浅色 ›", icon = Icons.Rounded.DarkMode) {
-                app.setTheme(if (dark) "light" else "dark")
+            DrawerActionRow("外观", trailing = "$themeLabel ›", icon = Icons.Rounded.DarkMode) {
+                val next = when (app.themeMode) {
+                    "system" -> "light"
+                    "light" -> "dark"
+                    else -> "system"
+                }
+                app.setTheme(next)
+                app.showToast("外观：" + when (next) {
+                    "light" -> "浅色"
+                    "dark" -> "深色"
+                    else -> "跟随系统"
+                })
             }
             DrawerActionRow("帮助与反馈", trailing = "›", icon = Icons.Rounded.HelpOutline) {
                 app.showToast("帮助与反馈：github.com/maxjchuang/agent-pocket/issues")
