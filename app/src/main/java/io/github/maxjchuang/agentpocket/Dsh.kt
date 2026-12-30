@@ -325,8 +325,6 @@ object Dsh {
             val host = ArrayList<DshSession>()
             val hostIds = HashSet<String>()
             hostRunning.clear()
-        historyLoading.clear()
-        historyError.clear()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id", "")
