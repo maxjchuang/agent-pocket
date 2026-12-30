@@ -69,6 +69,8 @@ object Dsh {
     val sessions = mutableStateListOf<DshSession>()
     val convs = mutableStateMapOf<String, DshConv>()
     val titles = mutableStateMapOf<String, String>()
+    val historyLoading = mutableStateMapOf<String, Boolean>()
+    val historyError = mutableStateMapOf<String, String>()
     private val hostRunning = mutableStateMapOf<String, Boolean>()
 
     private var serverRef: Server? = null
@@ -101,6 +103,8 @@ object Dsh {
         active.clear()
         hostOwned.clear()
         hostRunning.clear()
+        historyLoading.clear()
+        historyError.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         scope.launch { connect(s) }
@@ -116,6 +120,8 @@ object Dsh {
         active.clear()
         hostOwned.clear()
         hostRunning.clear()
+        historyLoading.clear()
+        historyError.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         lineBuf = StringBuilder()
@@ -266,6 +272,49 @@ object Dsh {
         }
     }
 
+    /**
+     * 打开会话时回放历史：DSH ACP 没有 session/load，只能通过桌面版 host 的
+     * session/events 读取最近消息（包含 user/assistant/tool/thought）。
+     */
+    suspend fun loadHistory(server: Server, sessionId: String) {
+        if (historyLoading[sessionId] == true) return
+        if (!convs[sessionId]?.messages.isNullOrEmpty()) return
+        historyLoading[sessionId] = true
+        historyError.remove(sessionId)
+        try {
+            val j = HostGuard.dshHistory(server, sessionId)
+            if (!j.optBoolean("ok", false)) {
+                historyError[sessionId] = j.optString("error", "").ifBlank { "读取历史失败" }
+                return
+            }
+            val arr = j.optJSONArray("messages") ?: JSONArray()
+            val hist = ArrayList<DshMessage>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "")
+                val role = o.optString("role", "")
+                val text = o.optString("text", "")
+                val detail = o.optString("detail", "")
+                if (id.isBlank() || role.isBlank() || (text.isBlank() && detail.isBlank())) continue
+                hist.add(DshMessage(id, role, text, detail = detail, status = o.optString("status", "")))
+            }
+            if (hist.isEmpty()) {
+                historyError[sessionId] = "没有可显示的历史消息"
+                return
+            }
+            val cur = convs[sessionId]?.messages ?: emptyList()
+            val ids = cur.map { it.id }.toSet()
+            val merged = ArrayList<DshMessage>()
+            for (m in hist) if (m.id !in ids) merged.add(m)
+            merged.addAll(cur)
+            updateConv(sessionId) { it.copy(messages = merged, error = null) }
+        } catch (e: Exception) {
+            historyError[sessionId] = msg(e)
+        } finally {
+            historyLoading[sessionId] = false
+        }
+    }
+
     /** 把 DSH 桌面版顶层未归档会话（含活跃/被独占的）合并进 Agent Pocket 的 DSH 列表。 */
     private suspend fun mergeHostSessions(s: Server, acpList: List<DshSession>) {
         try {
@@ -276,6 +325,8 @@ object Dsh {
             val host = ArrayList<DshSession>()
             val hostIds = HashSet<String>()
             hostRunning.clear()
+        historyLoading.clear()
+        historyError.clear()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id", "")

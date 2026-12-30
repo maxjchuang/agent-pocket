@@ -149,11 +149,11 @@ def message_from_assistant(seq, msg):
     return out
 
 
-def events_after(opener, jar, sid, after_seq):
+def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=200):
     value = rpc(opener, jar, "session/events", {
         "request": {
             "address": {"kind": "session", "sessionId": sid},
-            "maxMessages": 200,
+            "maxMessages": max_messages,
         }
     })
     records = value.get("records") or []
@@ -171,7 +171,28 @@ def events_after(opener, jar, sid, after_seq):
             continue
         typ = ev.get("type")
         data = ev.get("data") or {}
-        if typ == "assistant/message":
+        if typ == "user/message":
+            if include_user:
+                src = data.get("source") or {}
+                # 只显示真正的用户发言；agent-instructions/runtime-context/time-context 等
+                # 都是 DSH 注入的 <system-reminder>，不能当成用户消息铺在历史里。
+                if not isinstance(src, dict) or src.get("kind") != "user":
+                    continue
+                texts = []
+                for part in (data.get("content") or []):
+                    if not isinstance(part, dict):
+                        continue
+                    pt = part.get("type")
+                    if pt == "text":
+                        t = str(part.get("text") or "")
+                        if t.strip():
+                            texts.append(t)
+                    elif pt == "image":
+                        texts.append("[图片]")
+                text = "\n".join(texts).strip()
+                if text:
+                    messages.append({"id": f"h{seq}-u0", "role": "user", "text": text})
+        elif typ == "assistant/message":
             messages.extend(message_from_assistant(seq, data.get("message")))
         elif typ == "tool/call":
             call_id = data.get("callId") or ""
@@ -241,7 +262,7 @@ def list_sessions(opener, jar):
 
 def main(argv):
     if len(argv) < 2:
-        print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|sessions|state|events|cancel ..."}))
+        print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|sessions|state|events|history|cancel ..."}))
         return 0
     cmd = argv[1]
     try:
@@ -276,6 +297,10 @@ def main(argv):
             sid = argv[2]
             after = int(argv[3]) if len(argv) > 3 else 0
             print(json.dumps(events_after(opener, jar, sid, after)))
+        elif cmd == "history":
+            sid = argv[2]
+            n = int(argv[3]) if len(argv) > 3 else 200
+            print(json.dumps(events_after(opener, jar, sid, -1, include_user=True, max_messages=n)))
         elif cmd == "cancel":
             sid = argv[2]
             value = rpc(opener, jar, "session/cancel", {"request": {"sessionId": sid}})

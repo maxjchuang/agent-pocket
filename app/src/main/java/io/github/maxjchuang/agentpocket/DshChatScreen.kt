@@ -77,8 +77,15 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val running = conv?.running == true
     val groups = remember(messages, running) { dshTurnGroups(messages, running) }
     val listState = rememberLazyListState()
+    val histLoading = Dsh.historyLoading[sessionId] == true
+    val histError = Dsh.historyError[sessionId]
 
     BackHandler { app.threadId = null }
+
+    LaunchedEffect(sessionId, app.server?.base) {
+        val srv = app.server ?: return@LaunchedEffect
+        if (Dsh.convs[sessionId]?.messages.isNullOrEmpty()) Dsh.loadHistory(srv, sessionId)
+    }
 
     LaunchedEffect(groups.size, pending.size, groups.lastOrNull()?.process?.size) {
         if (groups.isNotEmpty()) {
@@ -211,11 +218,23 @@ fun DshChatScreen(app: AppState, sessionId: String) {
         ) {
             if (messages.isEmpty() && pending.isEmpty() && !running) {
                 item(key = "empty") {
-                    Text(
-                        if (Dsh.activeCached(sessionId)) "发一条消息开始对话。" else "这条 DeepSeek Harness 会话的历史消息未缓存；发一句可以继续。",
-                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 18.dp),
-                    )
+                    Column(Modifier.padding(top = 18.dp)) {
+                        Text(
+                            when {
+                                histLoading -> "正在加载历史消息…"
+                                histError != null -> "历史消息加载失败：$histError"
+                                Dsh.activeCached(sessionId) -> "发一条消息开始对话。"
+                                else -> "这条 DeepSeek Harness 会话的历史消息未缓存；发一句可以继续。"
+                            },
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (histError != null) {
+                            TextButton(onClick = {
+                                val srv = app.server ?: return@TextButton
+                                scope.launch { Dsh.loadHistory(srv, sessionId) }
+                            }) { Text("重试", fontSize = 13.sp) }
+                        }
+                    }
                 }
             }
             itemsIndexed(groups, key = { _, g -> g.key }) { _, g -> DshTurnGroupView(g) }
