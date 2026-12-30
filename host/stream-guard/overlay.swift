@@ -43,6 +43,34 @@ func logLine(_ msg: String) {
 var clocks: [NSTextField] = []
 var dates: [NSTextField] = []
 var buttonWindows: [LockWindow] = []
+var unlockButtons: [NSButton] = []
+var hintLabels: [NSTextField] = []
+var lockUiVisible = false
+var cursorHidden = false
+var lastPhysicalMouseAt = Date.distantPast
+var mouseTap: CFMachPort?
+
+/// 只有真实鼠标（HID 来源，eventSourceUnixProcessID == 0）才能唤出退出按钮和指针。
+/// Moonlight/Sunshine 的虚拟鼠标来自注入进程（PID 非 0），必须隐藏指针和按钮，
+/// 否则宿主机锁屏画面上会看到手机操作产生的鼠标在动。
+func setLockUi(_ visible: Bool) {
+    if lockUiVisible != visible {
+        logLine(visible ? "physical mouse: show exit button" : "virtual mouse/idle: hide cursor and exit button")
+    }
+    lockUiVisible = visible
+    for b in unlockButtons { b.isHidden = !visible }
+    for w in buttonWindows { w.ignoresMouseEvents = !visible }
+    for h in hintLabels { h.isHidden = !visible }
+    if visible {
+        if cursorHidden {
+            CGDisplayShowCursor(CGMainDisplayID())
+            cursorHidden = false
+        }
+    } else if !cursorHidden {
+        CGDisplayHideCursor(CGMainDisplayID())
+        cursorHidden = true
+    }
+}
 
 for screen in NSScreen.screens {
     let w = screen.frame.width
@@ -124,7 +152,9 @@ for screen in NSScreen.screens {
     unlockHint.alignment = .center
     unlockHint.frame = NSRect(x: 0, y: 30, width: w, height: 20)
     unlockHint.autoresizingMask = [.width, .maxYMargin]
+    unlockHint.isHidden = true
     content.addSubview(unlockHint)
+    hintLabels.append(unlockHint)
 
     win.orderFrontRegardless()
 
@@ -139,7 +169,7 @@ for screen in NSScreen.screens {
     bw.level = win.level
     bw.collectionBehavior = win.collectionBehavior
     bw.sharingType = .none
-    bw.ignoresMouseEvents = false
+    bw.ignoresMouseEvents = true
     bw.title = "StatusIndicator"
     let bcontent = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 64))
     bw.contentView = bcontent
@@ -154,10 +184,15 @@ for screen in NSScreen.screens {
     unlockButton.frame = NSRect(x: 10, y: 8, width: 240, height: 48)
     unlockButton.autoresizingMask = [.width, .height]
     unlockButton.keyEquivalent = "\u{1b}"
+    unlockButton.isHidden = true
     bcontent.addSubview(unlockButton)
     bw.orderFrontRegardless()
     buttonWindows.append(bw)
+    unlockButtons.append(unlockButton)
 }
+
+// 默认隐藏指针和退出按钮；等真实鼠标输入再显示。
+setLockUi(false)
 
 // 宿主机本地退出：按 ⌃⌥⌘U / Esc / 点击遮罩按钮都只是退出遮罩并回到 macOS 系统锁屏，
 // 不在宿主机直接认证解锁（避免绕过系统登录）。之后仍需系统 Touch ID / 密码解锁。
@@ -240,23 +275,58 @@ func installLocalUnlockHotKey() {
 
 installLocalUnlockHotKey()
 
-// 宿主机上要能看见并点击“退出串流锁屏”按钮：鼠标移动时显示指针，静止 2.5 秒后隐藏（保持串流画面干净）。
-var cursorHidden = false
-var lastMouse = NSEvent.mouseLocation
-var lastMoveAt = Date()
-CGDisplayShowCursor(CGMainDisplayID())
-Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
-    let p = NSEvent.mouseLocation
-    if abs(p.x - lastMouse.x) > 1 || abs(p.y - lastMouse.y) > 1 {
-        lastMouse = p
-        lastMoveAt = Date()
-        if cursorHidden {
-            CGDisplayShowCursor(CGMainDisplayID())
-            cursorHidden = false
+// 区分真实鼠标与 Moonlight/Sunshine 的虚拟鼠标：
+// CoreGraphics 事件里，物理 HID 输入的 eventSourceUnixProcessID 是 0；
+// CGEvent 注入的虚拟事件带有注入进程 PID（Moonlight 经 Sunshine 注入时非 0）。
+// 主遮罩已 click-through，这里只监听（listenOnly）不拦截，不影响手机点击落到桌面。
+func installMouseSourceTap() {
+    let mask: CGEventMask =
+        (1 << CGEventType.mouseMoved.rawValue) |
+        (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue) |
+        (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue) |
+        (1 << CGEventType.otherMouseDown.rawValue) | (1 << CGEventType.otherMouseUp.rawValue) |
+        (1 << CGEventType.leftMouseDragged.rawValue) | (1 << CGEventType.rightMouseDragged.rawValue) |
+        (1 << CGEventType.otherMouseDragged.rawValue) | (1 << CGEventType.scrollWheel.rawValue)
+    let callback: CGEventTapCallBack = { proxy, type, event, _ in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap = mouseTap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
         }
-    } else if !cursorHidden && Date().timeIntervalSince(lastMoveAt) > 2.5 {
-        CGDisplayHideCursor(CGMainDisplayID())
-        cursorHidden = true
+        let sourcePid = event.getIntegerValueField(.eventSourceUnixProcessID)
+        DispatchQueue.main.async {
+            if sourcePid == 0 {
+                lastPhysicalMouseAt = Date()
+                setLockUi(true)
+            } else {
+                setLockUi(false)
+            }
+        }
+        return Unmanaged.passUnretained(event)
+    }
+    if let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                   eventsOfInterest: mask, callback: callback, userInfo: nil) {
+        mouseTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        logLine("mouse source tap installed")
+    } else {
+        // 没有 Input Monitoring/Accessibility 权限时的保守兜底：退出按钮常显，但指针仍始终隐藏，
+        // 至少不会在锁屏画面上看到虚拟鼠标移动。
+        logLine("mouse source tap unavailable; fallback to always-show exit with cursor hidden")
+        setLockUi(true)
+        if !cursorHidden {
+            CGDisplayHideCursor(CGMainDisplayID())
+            cursorHidden = true
+        }
+    }
+}
+installMouseSourceTap()
+
+// 真实鼠标静止一段时间后，把指针和退出按钮一起藏掉；虚拟鼠标事件会立即隐藏它们。
+Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+    if mouseTap != nil && lockUiVisible && Date().timeIntervalSince(lastPhysicalMouseAt) > 4.0 {
+        setLockUi(false)
     }
 }
 
