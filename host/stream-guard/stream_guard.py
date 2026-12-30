@@ -582,7 +582,10 @@ def main():
     if a[0] == "codex-stats" and len(a) >= 2: return cmd_codex_stats(a[1])
     if a[0] == "codex-image" and len(a) >= 2: return cmd_codex_image(a[1])
     if a[0] == "sunshine-pin" and len(a) >= 2: return cmd_sunshine_pin(a[1], a[2] if len(a) >= 3 else "20")
-    if a[0] == "dsh-send" and len(a) >= 3: return cmd_dsh(["prompt", a[1], a[2]])
+    if a[0] == "dsh-send" and len(a) >= 3:
+        args = ["prompt", a[1], a[2]]
+        if len(a) >= 4: args.append(a[3])
+        return cmd_dsh(args)
     if a[0] == "dsh-sessions": return cmd_dsh(["sessions"])
     if a[0] == "dsh-history" and len(a) >= 2:
         args = ["history", a[1], a[2] if len(a) >= 3 else "200"]

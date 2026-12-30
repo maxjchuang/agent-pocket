@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -120,9 +121,14 @@ object HostGuard {
     suspend fun dshState(server: Server, sessionId: String): JSONObject =
         dshCall(server, "state $sessionId", 20_000)
 
-    suspend fun dshPrompt(server: Server, sessionId: String, message: String): JSONObject {
+    suspend fun dshPrompt(server: Server, sessionId: String, message: String, images: List<String> = emptyList()): JSONObject {
         val b64 = Base64.encodeToString(message.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        return dshCall(server, "send $sessionId $b64", 30_000)
+        val imgArg = if (images.isEmpty()) "" else {
+            val arr = JSONArray()
+            images.forEach { arr.put(it) }
+            " " + Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        }
+        return dshCall(server, "send $sessionId $b64$imgArg", 30_000)
     }
 
     suspend fun dshEvents(server: Server, sessionId: String, afterSeq: Long): JSONObject =

@@ -1,6 +1,9 @@
 package io.github.maxjchuang.agentpocket
 
+import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -52,10 +56,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * DeepSeek Harness（ACP）的对话页。UI 沿用 Codex 对话页的视觉：
@@ -66,6 +73,26 @@ import kotlinx.coroutines.launch
 fun DshChatScreen(app: AppState, sessionId: String) {
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var attachments by remember { mutableStateOf<List<String>>(emptyList()) }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val (mime, b64) = withContext(Dispatchers.IO) {
+                        val mime = context.contentResolver.getType(uri) ?: "image/png"
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                        if (bytes.isEmpty()) throw Exception("图片为空")
+                        if (bytes.size > 5_000_000) throw Exception("图片过大（超过 5MB）")
+                        mime to Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    }
+                    if (b64.isNotBlank()) attachments = attachments + "data:$mime;base64,$b64"
+                } catch (e: Exception) {
+                    app.showToast(e.message ?: "读取图片失败")
+                }
+            }
+        }
+    }
     val conv = Dsh.convs[sessionId]
     val state = Dsh.stateOf(sessionId)
     val ses = Dsh.sessions.firstOrNull { it.id == sessionId }
@@ -97,13 +124,15 @@ fun DshChatScreen(app: AppState, sessionId: String) {
         }
     }
 
-    val canSend = draft.isNotBlank() && !running
+    val canSend = (draft.isNotBlank() || attachments.isNotEmpty()) && !running
     fun sendNow() {
         val s = app.server ?: return
         val t = draft.trim()
-        if (t.isEmpty() || running) return
+        val imgs = attachments
+        if ((t.isEmpty() && imgs.isEmpty()) || running) return
         draft = ""
-        Dsh.send(s, sessionId, t)
+        attachments = emptyList()
+        Dsh.send(s, sessionId, t, imgs)
     }
 
     Scaffold(
@@ -170,12 +199,25 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                         }
                     }
                 }
+                if (attachments.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("已选 ${attachments.size} 张图片", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { attachments = emptyList() }) { Text("移除", fontSize = 12.sp) }
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
-                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).clickable(enabled = !running) { pickImage.launch("image/*") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "添加图片", tint = if (running) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
                     Box(Modifier.weight(1f).padding(vertical = 5.dp)) {
                         if (draft.isEmpty()) Text("给 DeepSeek Harness 发消息…", fontSize = 14.5.sp, color = MaterialTheme.colorScheme.outline)
                         BasicTextField(

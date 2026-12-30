@@ -315,12 +315,29 @@ def main(argv):
         if cmd == "prompt":
             sid, b64 = argv[2], argv[3]
             text = base64.b64decode(b64).decode("utf-8")
+            content = []
+            if text.strip():
+                content.append({"type": "text", "text": text})
+            if len(argv) > 4 and argv[4]:
+                try:
+                    urls = json.loads(base64.b64decode(argv[4]).decode("utf-8"))
+                    for url in urls:
+                        if isinstance(url, str) and url.startswith("data:") and ";base64," in url:
+                            mime = url[5:].split(";base64,", 1)[0]
+                            data = url.split(";base64,", 1)[1]
+                            if mime and data:
+                                content.append({"type": "image", "mediaType": mime, "data": data})
+                except Exception:
+                    pass
+            if not content:
+                print(json.dumps({"ok": False, "error": "prompt content is empty"}))
+                return 0
             value = rpc(opener, jar, "session/prompt", {
                 "request": {
                     "requestId": str(uuid.uuid4()),
                     "sessionId": sid,
                     "mode": "queue",
-                    "content": [{"type": "text", "text": text}],
+                    "content": content,
                 }
             })
             print(json.dumps({"ok": True, "accepted": bool(value.get("accepted")) if isinstance(value, dict) else True}))

@@ -533,18 +533,36 @@ object Dsh {
 
     /* ---------------- 发送 / 停止 ---------------- */
 
-    fun send(server: Server, sessionId: String, text: String) {
-        if (text.isBlank()) return
+    private fun parseImageDataUrl(url: String): Pair<String, String>? {
+        if (!url.startsWith("data:") || !url.contains(";base64,")) return null
+        val mime = url.substringAfter("data:").substringBefore(";base64,")
+        val data = url.substringAfter(";base64,")
+        if (mime.isBlank() || data.isBlank()) return null
+        return mime to data
+    }
+
+    private fun promptContent(text: String, images: List<String>): JSONArray {
+        val arr = JSONArray()
+        if (text.isNotBlank()) arr.put(JSONObject().put("type", "text").put("text", text))
+        for (url in images) {
+            val (mime, data) = parseImageDataUrl(url) ?: continue
+            arr.put(JSONObject().put("type", "image").put("mimeType", mime).put("data", data))
+        }
+        return arr
+    }
+
+    fun send(server: Server, sessionId: String, text: String, images: List<String> = emptyList()) {
+        if (text.isBlank() && images.isEmpty()) return
         if (isRunning(sessionId)) return
         val se = sessions.firstOrNull { it.id == sessionId }
-        addUserMessage(sessionId, text)
+        addUserMessage(sessionId, text, images)
         updateConv(sessionId) { it.copy(running = true, error = null) }
         scope.launch {
             try {
                 if (!active.contains(sessionId)) {
                     if (hostOwned.contains(sessionId)) {
                         // Already routed through the DSH desktop host in an earlier send.
-                        sendViaHost(server, sessionId, text)
+                        sendViaHost(server, sessionId, text, images)
                         return@launch
                     }
                     try {
@@ -555,12 +573,12 @@ object Dsh {
                         // Its own host API can prompt the live session and we can mirror
                         // the resulting events back; ACP resume cannot join it.
                         hostOwned.add(sessionId)
-                        sendViaHost(server, sessionId, text)
+                        sendViaHost(server, sessionId, text, images)
                         return@launch
                     }
                 }
                 val res = request("session/prompt", JSONObject().put("sessionId", sessionId)
-                    .put("prompt", JSONArray().put(JSONObject().put("type", "text").put("text", text))), 1_800_000)
+                    .put("prompt", promptContent(text, images)), 1_800_000)
                 if (res.optString("stopReason") == "cancelled") { /* done */ }
             } catch (e: Exception) {
                 updateConv(sessionId) { it.copy(error = msg(e)) }
@@ -575,14 +593,14 @@ object Dsh {
         return m.contains("active write handle", true) || m.contains("already owned by an active write", true)
     }
 
-    private suspend fun sendViaHost(server: Server, sessionId: String, text: String) {
+    private suspend fun sendViaHost(server: Server, sessionId: String, text: String, images: List<String> = emptyList()) {
         val st = HostGuard.dshState(server, sessionId)
         if (!st.optBoolean("ok", false)) {
             hostOwned.remove(sessionId)
             throw Exception("DSH 桌面版：${st.optString("error", "状态读取失败")}")
         }
         val start = st.optLong("cursor", 0)
-        val pr = HostGuard.dshPrompt(server, sessionId, text)
+        val pr = HostGuard.dshPrompt(server, sessionId, text, images)
         if (!pr.optBoolean("ok", false)) throw Exception("DSH 桌面版发送失败：${pr.optString("error", "unknown")}")
         pollHostSession(server, sessionId, start)
     }
@@ -694,9 +712,9 @@ object Dsh {
         }
     }
 
-    private fun addUserMessage(sessionId: String, text: String) {
+    private fun addUserMessage(sessionId: String, text: String, images: List<String> = emptyList()) {
         val uid = "u" + (++nextLocal)
-        updateConv(sessionId) { it.copy(messages = it.messages + DshMessage(uid, "user", text)) }
+        updateConv(sessionId) { it.copy(messages = it.messages + DshMessage(uid, "user", text, images = images)) }
     }
 
     private suspend fun resume(server: Server, sessionId: String, cwd: String) {
