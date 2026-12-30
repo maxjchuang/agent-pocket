@@ -206,9 +206,42 @@ def events_after(opener, jar, sid, after_seq):
     return {"ok": True, "cursor": value.get("cursor"), "messages": messages}
 
 
+def list_sessions(opener, jar):
+    """列出 DSH 桌面版的顶层未归档会话（包含当前活跃/被桌面版独占的会话）。
+
+    ACP session/list 会过滤掉 ctx.sessions 中已加载的会话，因此桌面版当前打开的
+    “CodeX 桌面版监控插件”不会出现在 Agent Pocket 的 ACP 列表里；这里用 DSH host
+    的 session/list 补齐，并按 workspace.json 的 archivedSessionIds 过滤归档项。
+    """
+    value = rpc(opener, jar, "session/list", {"_request": {}})
+    items = value.get("items") or []
+    archived = set()
+    try:
+        ws = json.loads((HOME / ".dsh" / "storages" / "workspace.json").read_text())
+        archived = set((ws.get("global") or {}).get("archivedSessionIds") or [])
+    except Exception:
+        pass
+    out = []
+    for it in items:
+        sid = it.get("sessionId") or ""
+        if not sid or sid in archived or it.get("blank") is True:
+            continue
+        pv = ((it.get("projections") or {}).get("values") or {})
+        if pv.get("subagent"):
+            continue
+        out.append({
+            "id": sid,
+            "cwd": it.get("cwd") or "",
+            "title": pv.get("title") or "",
+            "running": bool(it.get("running")),
+            "updatedAt": int(it.get("updatedAt") or 0),
+        })
+    return {"ok": True, "sessions": out}
+
+
 def main(argv):
     if len(argv) < 2:
-        print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|state|events|cancel ..."}))
+        print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|sessions|state|events|cancel ..."}))
         return 0
     cmd = argv[1]
     try:
@@ -227,6 +260,8 @@ def main(argv):
                 }
             })
             print(json.dumps({"ok": True, "accepted": bool(value.get("accepted")) if isinstance(value, dict) else True}))
+        elif cmd == "sessions":
+            print(json.dumps(list_sessions(opener, jar)))
         elif cmd == "state":
             sid = argv[2]
             value = rpc(opener, jar, "session/state", {"request": {"sessionId": sid}})

@@ -111,6 +111,9 @@ object HostGuard {
             .put("error", "DSH 桌面版没有响应：${out.takeLast(160)}")
     }
 
+    suspend fun dshSessions(server: Server): JSONObject =
+        dshCall(server, "sessions", 30_000)
+
     suspend fun dshState(server: Server, sessionId: String): JSONObject =
         dshCall(server, "state $sessionId", 20_000)
 

@@ -583,6 +583,7 @@ def main():
     if a[0] == "codex-image" and len(a) >= 2: return cmd_codex_image(a[1])
     if a[0] == "sunshine-pin" and len(a) >= 2: return cmd_sunshine_pin(a[1], a[2] if len(a) >= 3 else "20")
     if a[0] == "dsh-send" and len(a) >= 3: return cmd_dsh(["prompt", a[1], a[2]])
+    if a[0] == "dsh-sessions": return cmd_dsh(["sessions"])
     if a[0] == "dsh-state" and len(a) >= 2: return cmd_dsh(["state", a[1]])
     if a[0] == "dsh-events" and len(a) >= 2: return cmd_dsh(["events", a[1], a[2] if len(a) >= 3 else "0"])
     if a[0] == "dsh-cancel" and len(a) >= 2: return cmd_dsh(["cancel", a[1]])

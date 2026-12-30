@@ -69,6 +69,7 @@ object Dsh {
     val sessions = mutableStateListOf<DshSession>()
     val convs = mutableStateMapOf<String, DshConv>()
     val titles = mutableStateMapOf<String, String>()
+    private val hostRunning = mutableStateMapOf<String, Boolean>()
 
     private var serverRef: Server? = null
     private var serverKey: String? = null
@@ -99,6 +100,7 @@ object Dsh {
         connecting = true
         active.clear()
         hostOwned.clear()
+        hostRunning.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         scope.launch { connect(s) }
@@ -113,6 +115,7 @@ object Dsh {
         connecting = false
         active.clear()
         hostOwned.clear()
+        hostRunning.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         lineBuf = StringBuilder()
@@ -250,12 +253,46 @@ object Dsh {
                 list.add(DshSession(id, o.optString("cwd", "")))
             }
             sessions.clear(); sessions.addAll(list)
+            // ACP session/list 会过滤掉 DSH 桌面版当前已加载/活跃的会话；
+            // 通过桌面版 host API 的 session/list 补上（含“CodeX 桌面版监控插件”这类当前会话）。
+            val srv = serverRef
+            if (srv != null) scope.launch { mergeHostSessions(srv, list) }
             // 标题（DSH 持久日志里有 session/title，ACP 不暴露；在宿主机只读扫一遍）
             scope.launch { fetchTitles(serverRef ?: return@launch, list) }
         } catch (e: Exception) {
             error = msg(e)
         } finally {
             loadingSessions = false
+        }
+    }
+
+    /** 把 DSH 桌面版顶层未归档会话（含活跃/被独占的）合并进 Agent Pocket 的 DSH 列表。 */
+    private suspend fun mergeHostSessions(s: Server, acpList: List<DshSession>) {
+        try {
+            val j = HostGuard.dshSessions(s)
+            if (!j.optBoolean("ok", false)) return
+            val arr = j.optJSONArray("sessions") ?: return
+            if (arr.length() == 0) return
+            val host = ArrayList<DshSession>()
+            val hostIds = HashSet<String>()
+            hostRunning.clear()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "")
+                if (id.isBlank()) continue
+                val cwd = o.optString("cwd", "")
+                host.add(DshSession(id, cwd)); hostIds.add(id)
+                val title = o.optString("title", "")
+                if (title.isNotBlank()) titles[id] = title
+                hostRunning[id] = o.optBoolean("running", false)
+            }
+            if (host.isEmpty()) return
+            val merged = ArrayList<DshSession>()
+            merged.addAll(host)
+            for (a in acpList) if (!hostIds.contains(a.id)) merged.add(a)
+            sessions.clear(); sessions.addAll(merged)
+            try { store?.setDshTitles(titles.toMap()) } catch (_: Exception) { }
+        } catch (_: Exception) {
         }
     }
 
@@ -308,7 +345,7 @@ object Dsh {
     }
 
     fun stateOf(sessionId: String): String = when {
-        convs[sessionId]?.running == true -> "running"
+        convs[sessionId]?.running == true || hostRunning[sessionId] == true -> "running"
         !convs[sessionId]?.pending.isNullOrEmpty() -> "waiting"
         else -> "done"
     }
