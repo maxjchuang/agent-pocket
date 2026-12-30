@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,8 +65,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * DeepSeek Harness（ACP）的对话页。UI 沿用 Codex 对话页的视觉：
@@ -75,6 +82,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     var draft by remember { mutableStateOf("") }
     val context = LocalContext.current
     var attachments by remember { mutableStateOf<List<String>>(emptyList()) }
+    var modelPickerOpen by remember { mutableStateOf(false) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -109,12 +117,14 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val hasOlder = Dsh.historyHasMore[sessionId] == true
     val olderLoading = Dsh.historyLoadingOlder[sessionId] == true
     val hostPending = Dsh.pendingTextFor(sessionId)
+    val hostPendingEvents = Dsh.hostPendingEvents[sessionId] ?: emptyList()
 
     BackHandler { app.threadId = null }
 
     LaunchedEffect(sessionId, app.server?.base) {
         val srv = app.server ?: return@LaunchedEffect
         if (Dsh.convs[sessionId]?.messages.isNullOrEmpty()) Dsh.loadHistory(srv, sessionId)
+        if (Dsh.modelCatalog.isEmpty()) Dsh.loadModelCatalog(srv)
         if (!Dsh.activeCached(sessionId)) Dsh.watchHost(srv, sessionId)
     }
 
@@ -243,8 +253,9 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                     Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        Text(Dsh.modelFor(sessionId), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                    Box(Modifier.clip(RoundedCornerShape(999.dp)).clickable { modelPickerOpen = true }
+                        .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(Dsh.modelFor(sessionId) + " ▾", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Spacer(Modifier.weight(1f))
                     conv?.usage?.let { u ->
@@ -296,7 +307,8 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                 }
             }
             itemsIndexed(groups, key = { _, g -> g.key }) { _, g -> DshTurnGroupView(g) }
-            if (hostPending.isNotBlank()) {
+            itemsIndexed(hostPendingEvents, key = { _, p -> "host-${p.eventId}" }) { _, p -> DshHostPendingCard(sessionId, p) }
+            if (hostPending.isNotBlank() && hostPendingEvents.isEmpty()) {
                 item(key = "hostpending") {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -314,6 +326,43 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                 if (!Dsh.connected) item(key = "errdsh") { ErrorBanner("DeepSeek Harness：$e") }
             }
         }
+    }
+    if (modelPickerOpen) {
+        val choices = Dsh.modelCatalog.ifEmpty { Dsh.modelOptions[sessionId].orEmpty() }
+        AlertDialog(
+            onDismissRequest = { modelPickerOpen = false },
+            title = { Text("选择模型", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    if (choices.isEmpty()) {
+                        Text("模型列表暂时不可用", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    var lastProvider = ""
+                    choices.forEach { opt ->
+                        if (opt.provider.isNotBlank() && opt.provider != lastProvider) {
+                            lastProvider = opt.provider
+                            Text(opt.provider, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 7.dp, bottom = 3.dp))
+                        }
+                        val selected = Dsh.modelIdBySession[sessionId] == opt.model &&
+                            (Dsh.modelProviderBySession[sessionId].isNullOrBlank() || Dsh.modelProviderBySession[sessionId] == opt.provider)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                                .clickable {
+                                    modelPickerOpen = false
+                                    val srv = app.server ?: return@clickable
+                                    Dsh.setModel(srv, sessionId, opt)
+                                }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(opt.name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                            if (selected) Text("当前", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { modelPickerOpen = false }) { Text("关闭") } },
+        )
     }
 }
 
@@ -471,6 +520,98 @@ private fun DshToolCard(m: DshMessage) {
             CodeBlock(m.detail, lang = "工具详情", compact = true, modifier = Modifier.padding(top = 5.dp))
         }
         if (open && m.images.isNotEmpty()) DshMessageImages(m, Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+private fun DshHostPendingCard(sessionId: String, p: DshHostPending) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(p.eventId) { mutableStateOf(false) }
+    var selections by remember(p.eventId) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var customs by remember(p.eventId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val cs = MaterialTheme.colorScheme
+    val allAnswered = p.questions.all { q ->
+        val sel = selections[q.id].orEmpty()
+        val custom = customs[q.id].orEmpty().trim()
+        sel.isNotEmpty() || custom.isNotBlank()
+    }
+    fun submit(outcome: String) {
+        if (busy) return
+        busy = true
+        Dsh.respondHostPending(sessionId, p.eventId, JSONObject.quote(outcome))
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(StateColors.waitingBg).border(1.dp, StateColors.waitingLine, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(if (p.kind == "approval") "DSH 桌面版等待你批准" else "DSH 桌面版想问你",
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StateColors.waiting)
+        if (p.kind == "approval") {
+            Text(p.title, fontSize = 15.sp, fontWeight = FontWeight(650), color = cs.onSurface, modifier = Modifier.padding(top = 6.dp))
+            if (p.detail.isNotBlank()) {
+                Text(p.detail, fontSize = 12.5.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                p.outcomes.forEach { (label, outcome) ->
+                    TextButton(enabled = !busy, onClick = { submit(outcome) }) { Text(label) }
+                }
+            }
+        } else if (p.kind == "question") {
+            p.questions.forEach { q ->
+                Text(q.question, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface, modifier = Modifier.padding(top = 8.dp))
+                if (q.detail.isNotBlank()) Text(q.detail, fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                q.options.forEach { opt ->
+                    val selected = selections[q.id]?.contains(opt.label) == true
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) cs.surface else cs.surfaceVariant.copy(alpha = 0.55f))
+                            .border(1.dp, if (selected) cs.onSurface else cs.outlineVariant, RoundedCornerShape(10.dp))
+                            .clickable(enabled = !busy) {
+                                val cur = selections[q.id].orEmpty()
+                                val next = if (q.multiSelect) {
+                                    if (opt.label in cur) cur - opt.label else cur + opt.label
+                                } else setOf(opt.label)
+                                selections = selections + (q.id to next)
+                            }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(opt.label, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = cs.onSurface)
+                        if (opt.description.isNotBlank()) Text(opt.description, fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 7.dp).clip(RoundedCornerShape(8.dp)).background(cs.surface).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    if ((customs[q.id] ?: "").isEmpty()) {
+                        Text(if (q.options.isEmpty()) "输入回答…" else "其他内容（可选）", fontSize = 12.5.sp, color = cs.outline)
+                    }
+                    BasicTextField(
+                        value = customs[q.id] ?: "",
+                        onValueChange = { customs = customs + (q.id to it) },
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.5.sp, color = cs.onSurface),
+                        cursorBrush = SolidColor(cs.onSurface),
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(enabled = allAnswered && !busy, onClick = {
+                    if (busy) return@TextButton
+                    val answers = JSONArray()
+                    for (q in p.questions) {
+                        val item = JSONObject().put("id", q.id)
+                            .put("selected", JSONArray((selections[q.id].orEmpty()).toList()))
+                        val custom = customs[q.id].orEmpty().trim()
+                        if (custom.isNotBlank()) item.put("custom", custom)
+                        answers.put(item)
+                    }
+                    busy = true
+                    Dsh.respondHostPending(sessionId, p.eventId, JSONObject().put("answers", answers).toString())
+                    scope.launch { delay(3000); busy = false }
+                }) { Text(if (busy) "正在提交…" else "提交回答") }
+            }
+        } else {
+            Text(p.title, fontSize = 12.5.sp, color = cs.onSurfaceVariant)
+        }
     }
 }
 

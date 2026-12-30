@@ -34,6 +34,33 @@ data class DshMessage(
     val images: List<String> = emptyList(),   // data:image/...;base64,...（ACP image block 或 host attachment）
 )
 
+data class DshHostOption(val label: String, val description: String = "")
+
+data class DshHostQuestion(
+    val id: String,
+    val question: String,
+    val detail: String = "",
+    val multiSelect: Boolean = false,
+    val options: List<DshHostOption> = emptyList(),
+)
+
+/** A live approval/question waterfall forwarded by the DSH desktop owner stream (via dsh_remote_events.py). */
+data class DshHostPending(
+    val eventId: String,
+    val kind: String,                 // approval / question
+    val title: String,
+    val detail: String = "",
+    val outcomes: List<Pair<String, String>> = emptyList(),   // label → ApprovalOutcome
+    val questions: List<DshHostQuestion> = emptyList(),
+)
+
+data class DshModelOption(
+    val value: String = "",        // ACP opaque option value; empty for host catalog entries
+    val name: String,
+    val provider: String,
+    val model: String,
+)
+
 data class DshPermission(
     val requestId: Int,
     val sessionId: String,
@@ -78,7 +105,12 @@ object Dsh {
     val historyLoadingOlder = mutableStateMapOf<String, Boolean>()
     val historyCursor = mutableStateMapOf<String, Long>()
     val hostPending = mutableStateMapOf<String, String>()
+    val hostPendingEvents = mutableStateMapOf<String, List<DshHostPending>>()
     val modelBySession = mutableStateMapOf<String, String>()
+    val modelProviderBySession = mutableStateMapOf<String, String>()
+    val modelIdBySession = mutableStateMapOf<String, String>()
+    val modelOptions = mutableStateMapOf<String, List<DshModelOption>>()
+    val modelCatalog = mutableStateListOf<DshModelOption>()
     private val hostRunning = mutableStateMapOf<String, Boolean>()
 
     private var serverRef: Server? = null
@@ -112,6 +144,7 @@ object Dsh {
         hostOwned.clear()
         hostRunning.clear()
         hostPending.clear()
+        hostPendingEvents.clear()
         historyLoading.clear()
         historyError.clear()
         historyHasMore.clear()
@@ -119,6 +152,10 @@ object Dsh {
         historyLoadingOlder.clear()
         historyCursor.clear()
         modelBySession.clear()
+        modelProviderBySession.clear()
+        modelIdBySession.clear()
+        modelOptions.clear()
+        modelCatalog.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         scope.launch { connect(s) }
@@ -135,6 +172,7 @@ object Dsh {
         hostOwned.clear()
         hostRunning.clear()
         hostPending.clear()
+        hostPendingEvents.clear()
         historyLoading.clear()
         historyError.clear()
         historyHasMore.clear()
@@ -349,9 +387,69 @@ object Dsh {
 
     private fun applyHistoryInfo(sessionId: String, j: JSONObject) {
         val usage = j.optString("usage", "")
-        val model = prettyModel(j.optString("model", ""))
+        val rawModel = j.optString("model", "")
+        val model = prettyModel(rawModel)
         if (model.isNotBlank()) modelBySession[sessionId] = model
+        if (rawModel.isNotBlank()) modelIdBySession[sessionId] = rawModel
+        val provider = j.optString("provider", "")
+        if (provider.isNotBlank()) modelProviderBySession[sessionId] = provider
         if (usage.isNotBlank()) updateConv(sessionId) { it.copy(usage = usage) }
+    }
+
+    /** Load the DSH host model catalog (provider-grouped) for the picker; works for desktop-owned sessions too. */
+    suspend fun loadModelCatalog(server: Server) {
+        try {
+            val j = HostGuard.dshCatalog(server)
+            if (!j.optBoolean("ok", false)) return
+            val cat = j.optJSONObject("catalog") ?: return
+            val groups = cat.optJSONArray("groups") ?: return
+            val out = ArrayList<DshModelOption>()
+            for (i in 0 until groups.length()) {
+                val g = groups.optJSONObject(i) ?: continue
+                val provider = g.optString("id", "")
+                val models = g.optJSONArray("models") ?: continue
+                for (k in 0 until models.length()) {
+                    val m = models.optJSONObject(k) ?: continue
+                    val mid = m.optString("id", "")
+                    val name = m.optString("name", mid)
+                    if (mid.isNotBlank()) out.add(DshModelOption(name = name, provider = provider, model = mid))
+                }
+            }
+            if (out.isNotEmpty()) {
+                modelCatalog.clear(); modelCatalog.addAll(out)
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun parseModelValue(value: String): Pair<String, String> {
+        return try {
+            val a = JSONArray(value)
+            a.optString(0, "") to a.optString(1, "")
+        } catch (_: Exception) { "" to "" }
+    }
+
+    /** Switch this session's model: ACP active sessions use set_config_option; host-owned sessions use session/selectModel. */
+    fun setModel(server: Server, sessionId: String, opt: DshModelOption) {
+        scope.launch {
+            try {
+                if (active.contains(sessionId)) {
+                    val local = modelOptions[sessionId].orEmpty().firstOrNull {
+                        it.provider == opt.provider && it.model == opt.model
+                    } ?: throw Exception("该模型不在当前 ACP 选项里")
+                    request("session/set_config_option", JSONObject().put("sessionId", sessionId)
+                        .put("configId", "model").put("value", local.value), 15_000)
+                } else {
+                    val r = HostGuard.dshSelectModel(server, sessionId, opt.provider, opt.model)
+                    if (!r.optBoolean("ok", false)) throw Exception(r.optString("error", "unknown"))
+                }
+                modelBySession[sessionId] = opt.name
+                modelProviderBySession[sessionId] = opt.provider
+                modelIdBySession[sessionId] = opt.model
+                modelLabel = opt.name
+            } catch (e: Exception) {
+                updateConv(sessionId) { it.copy(error = "切换模型失败：${msg(e)}") }
+            }
+        }
     }
 
     suspend fun loadHistory(server: Server, sessionId: String) {
@@ -437,12 +535,20 @@ object Dsh {
                 if (title.isNotBlank()) titles[id] = title
                 val model = o.optString("model", "")
                 if (model.isNotBlank()) modelBySession[id] = prettyModel(model)
+                if (model.isNotBlank()) modelIdBySession[id] = model
+                val provider = o.optString("provider", "")
+                if (provider.isNotBlank()) modelProviderBySession[id] = provider
                 hostRunning[id] = o.optBoolean("running", false)
             }
             if (host.isEmpty()) return
             val merged = ArrayList<DshSession>()
             merged.addAll(host)
             for (a in acpList) if (!hostIds.contains(a.id)) merged.add(a)
+            // startNew() may have inserted a session after this refresh's ACP snapshot; keep it.
+            val acpIds = acpList.map { it.id }.toSet()
+            for (c in sessions.toList()) {
+                if (!hostIds.contains(c.id) && !acpIds.contains(c.id) && merged.none { it.id == c.id }) merged.add(c)
+            }
             sessions.clear(); sessions.addAll(merged)
             try { store?.setDshTitles(titles.toMap()) } catch (_: Exception) { }
         } catch (_: Exception) {
@@ -481,7 +587,7 @@ object Dsh {
                     if (tab <= 0) continue
                     val id = line.substring(0, tab).trim()
                     val title = line.substring(tab + 1).trim()
-                    if (id.startsWith("session-") || id.length > 20) if (title.isNotEmpty()) titles[id] = title
+                    if ((id.startsWith("session-") || id.length > 20) && title.isNotEmpty() && titles[id].isNullOrBlank()) titles[id] = title
                 }
                 AppServer.execOutput.remove(tmp)
                 try { store?.setDshTitles(titles.toMap()) } catch (_: Exception) { }
@@ -501,7 +607,7 @@ object Dsh {
         convs[sessionId]?.running == true || hostRunning[sessionId] == true
 
     fun stateOf(sessionId: String): String = when {
-        !convs[sessionId]?.pending.isNullOrEmpty() || !hostPending[sessionId].isNullOrBlank() -> "waiting"
+        !convs[sessionId]?.pending.isNullOrEmpty() || !hostPending[sessionId].isNullOrBlank() || !hostPendingEvents[sessionId].isNullOrEmpty() -> "waiting"
         isRunning(sessionId) -> "running"
         else -> "done"
     }
@@ -613,6 +719,49 @@ object Dsh {
             if (p.isNotBlank()) parts.add(p)
         }
         if (parts.isEmpty()) hostPending.remove(sessionId) else hostPending[sessionId] = parts.joinToString("|")
+
+        val events = ArrayList<DshHostPending>()
+        val remote = st.optJSONArray("remotePending")
+        if (remote != null) for (i in 0 until remote.length()) {
+            val e = remote.optJSONObject(i) ?: continue
+            val eid = e.optString("eventId", "")
+            val event = e.optString("event", "")
+            val req = e.optJSONObject("request") ?: JSONObject()
+            if (eid.isBlank()) continue
+            when (event) {
+                "approval/request" -> {
+                    var detail = req.optString("reason", "")
+                    val dr = req.optJSONObject("displayReason")
+                    if (dr != null) detail = dr.optString("zh", "").ifBlank { dr.optString("en", "") }.ifBlank { detail }
+                    events.add(DshHostPending(
+                        eventId = eid, kind = "approval",
+                        title = req.optString("toolName", "").ifBlank { "桌面版请求批准" },
+                        detail = detail,
+                        outcomes = listOf("允许一次" to "allowed-once", "拒绝" to "rejected"),
+                    ))
+                }
+                "user-questions/request" -> {
+                    val qs = ArrayList<DshHostQuestion>()
+                    req.optJSONArray("questions")?.let { qa ->
+                        for (k in 0 until qa.length()) {
+                            val q = qa.optJSONObject(k) ?: continue
+                            val opts = ArrayList<DshHostOption>()
+                            q.optJSONArray("options")?.let { oa ->
+                                for (j in 0 until oa.length()) {
+                                    val o = oa.optJSONObject(j) ?: continue
+                                    opts.add(DshHostOption(o.optString("label", ""), o.optString("description", "")))
+                                }
+                            }
+                            qs.add(DshHostQuestion(q.optString("id", ""), q.optString("question", ""),
+                                q.optString("detail", ""), q.optBoolean("multiSelect", false), opts))
+                        }
+                    }
+                    events.add(DshHostPending(eid, "question", "桌面版想问你", questions = qs))
+                }
+                else -> events.add(DshHostPending(eid, "other", event))
+            }
+        }
+        if (events.isEmpty()) hostPendingEvents.remove(sessionId) else hostPendingEvents[sessionId] = events
     }
 
     /** Apply mirrored host events; shared by send polling and the open-session host watcher. */
@@ -751,6 +900,18 @@ object Dsh {
         return sid
     }
 
+    fun respondHostPending(sessionId: String, eventId: String, valueJson: String) {
+        scope.launch {
+            try {
+                val s = serverRef ?: throw Exception("DeepSeek Harness 尚未连接")
+                val r = HostGuard.dshRespond(s, eventId, valueJson)
+                if (!r.optBoolean("ok", false)) throw Exception(r.optString("error", "unknown"))
+            } catch (e: Exception) {
+                updateConv(sessionId) { it.copy(error = "回复桌面版请求失败：${msg(e)}") }
+            }
+        }
+    }
+
     fun cancel(sessionId: String) {
         scope.launch {
             try {
@@ -775,8 +936,13 @@ object Dsh {
         if (configOptions == null) return
         var chosen: String? = null
         var chosenName: String? = null
+        var chosenProvider = ""
+        var chosenModel = ""
         var current: String? = null
         var currentName: String? = null
+        var currentProvider = ""
+        var currentModel = ""
+        val opts = ArrayList<DshModelOption>()
         for (i in 0 until configOptions.length()) {
             val c = configOptions.optJSONObject(i) ?: continue
             if (c.optString("id") != "model") continue
@@ -784,21 +950,26 @@ object Dsh {
             val groups = c.optJSONArray("options") ?: continue
             for (g in 0 until groups.length()) {
                 val grp = groups.optJSONObject(g) ?: continue
-                val opts = grp.optJSONArray("options") ?: continue
-                for (j in 0 until opts.length()) {
-                    val o = opts.optJSONObject(j) ?: continue
+                val list = grp.optJSONArray("options") ?: continue
+                for (j in 0 until list.length()) {
+                    val o = list.optJSONObject(j) ?: continue
                     val v = o.optString("value", "")
                     val n = o.optString("name", "")
-                    if (cur.isNotBlank() && v == cur) { current = v; currentName = n }
-                    if (v.contains("deepseek-account")) {
-                        if (chosen == null) { chosen = v; chosenName = n }
-                        if (n.contains("Pro", ignoreCase = true)) { chosen = v; chosenName = n }
+                    val (prov, mod) = parseModelValue(v)
+                    if (v.isNotBlank()) opts.add(DshModelOption(v, n, prov, mod))
+                    if (cur.isNotBlank() && v == cur) {
+                        current = v; currentName = n; currentProvider = prov; currentModel = mod
+                    }
+                    if (prov.contains("deepseek-account")) {
+                        if (chosen == null) { chosen = v; chosenName = n; chosenProvider = prov; chosenModel = mod }
+                        if (n.contains("Pro", ignoreCase = true)) { chosen = v; chosenName = n; chosenProvider = prov; chosenModel = mod }
                     }
                 }
             }
         }
+        if (opts.isNotEmpty()) modelOptions[sessionId] = opts
         // 尊重用户/桌面版当前选择；只有没有 currentValue 时才回退到原来的 Pro 选择。
-        if (current != null) { chosen = current; chosenName = currentName }
+        if (current != null) { chosen = current; chosenName = currentName; chosenProvider = currentProvider; chosenModel = currentModel }
         if (chosen == null) return
         if (chosen != current) {
             try {
@@ -810,6 +981,8 @@ object Dsh {
         if (label.isNotBlank()) {
             modelBySession[sessionId] = label
             modelLabel = label
+            if (chosenProvider.isNotBlank()) modelProviderBySession[sessionId] = chosenProvider
+            if (chosenModel.isNotBlank()) modelIdBySession[sessionId] = chosenModel
         }
     }
 

@@ -16,11 +16,14 @@ Usage:
 Prints one JSON line: {"ok": true, ...} or {"ok": false, "error": "..."}.
 """
 import base64
+import fcntl
 import http.cookiejar
 import json
 import os
 import pathlib
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +34,10 @@ BASE = f"http://127.0.0.1:{PORT}"
 HOME = pathlib.Path.home()
 TOKEN_FILE = HOME / ".dsh" / "dsh-pocket" / "token-lan"
 COOKIE_FILE = HOME / ".agent-pocket" / "dsh-pocket-cookies.txt"
+REMOTE_PENDING = HOME / ".agent-pocket" / "dsh-remote-pending.json"
+REMOTE_REPLIES = HOME / ".agent-pocket" / "dsh-remote-replies.json"
+REMOTE_PID = HOME / ".agent-pocket" / "dsh-remote-events.pid"
+REMOTE_LOCK = HOME / ".agent-pocket" / "dsh-remote-events.lock"
 
 
 class ApiError(Exception):
@@ -149,15 +156,22 @@ def message_from_assistant(seq, msg):
     return out
 
 
-def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=200, before_seq=None):
-    req = {
-        "address": {"kind": "session", "sessionId": sid},
-        "maxMessages": max_messages,
-    }
-    if before_seq is not None:
-        req["beforeSeq"] = before_seq
-    value = rpc(opener, jar, "session/events", {"request": req})
-    records = value.get("records") or []
+def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=200, before_seq=None,
+                 records=None, has_more=None, cursor_override=None):
+    if records is None:
+        req = {
+            "address": {"kind": "session", "sessionId": sid},
+            "maxMessages": max_messages,
+        }
+        if before_seq is not None:
+            req["beforeSeq"] = before_seq
+        value = rpc(opener, jar, "session/events", {"request": req})
+        records = value.get("records") or []
+        has_more_val = bool(value.get("hasMore"))
+        cursor_val = value.get("cursor")
+    else:
+        has_more_val = bool(has_more)
+        cursor_val = cursor_override
     seqs = []
     for rec in records:
         if isinstance(rec, dict) and isinstance(rec.get("event"), dict):
@@ -243,8 +257,52 @@ def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=2
                 messages.append(msg)
         # user/message is deliberately skipped: the Android app already echoes the
         # optimistic user message, and host-side user events would duplicate it.
-    return {"ok": True, "cursor": value.get("cursor"), "messages": messages,
-            "hasMore": bool(value.get("hasMore")), "oldestSeq": min(seqs) if seqs else None}
+    return {"ok": True, "cursor": cursor_val, "messages": messages,
+            "hasMore": has_more_val, "oldestSeq": min(seqs) if seqs else None}
+
+
+def history_local(sid, max_messages=200, before_seq=None):
+    """Fallback history when the DSH desktop host is not running: read its durable zstd log directly."""
+    import glob
+    import subprocess
+    paths = glob.glob(os.path.expanduser("~/.dsh/sessions/*/" + sid + "/session.v4.jsonl.zstd"))
+    if not paths:
+        raise ApiError("找不到本地会话日志：" + sid)
+    relevant = {"user/message", "assistant/message", "tool/call", "tool/result"}
+    events = []
+    cursor = None
+    p = subprocess.Popen(["zstd", "-dc", paths[0]], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True)
+    try:
+        for line in p.stdout:
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            seq = None
+            try:
+                seq = int(ev.get("seq"))
+                cursor = seq if cursor is None or seq > cursor else cursor
+            except Exception:
+                pass
+            if ev.get("type") not in relevant:
+                continue
+            if before_seq is not None and seq is not None and seq >= before_seq:
+                continue
+            events.append(ev)
+    finally:
+        try:
+            p.stdout.close(); p.wait(timeout=5)
+        except Exception:
+            try: p.kill()
+            except Exception: pass
+    has_more = len(events) > max_messages
+    if max_messages and len(events) > max_messages:
+        events = events[-max_messages:]
+    records = [{"type": "event", "event": ev} for ev in events]
+    return records, has_more, cursor
 
 
 def list_sessions(opener, jar):
@@ -277,6 +335,7 @@ def list_sessions(opener, jar):
             "cwd": it.get("cwd") or "",
             "title": pv.get("title") or "",
             "model": m.get("model") or "",
+            "provider": m.get("provider") or "",
             "running": bool(it.get("running")),
             "updatedAt": int(it.get("updatedAt") or 0),
         })
@@ -303,11 +362,93 @@ def session_info(opener, jar, sid):
         return {}
 
 
+def _websocket_python():
+    """Pick an installed Python that can import websockets; the app's guard may run under Homebrew Python."""
+    candidates = [sys.executable]
+    for c in (HOME / ".browser-use-env/bin/python3", pathlib.Path("/opt/homebrew/bin/python3"),
+              pathlib.Path("/usr/local/bin/python3"), pathlib.Path("/usr/bin/python3")):
+        c = str(c)
+        if c not in candidates:
+            candidates.append(c)
+    for py in candidates:
+        try:
+            if not os.path.exists(py):
+                continue
+            r = subprocess.run([py, "-c", "import websockets"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=5)
+            if r.returncode == 0:
+                return py
+        except Exception:
+            pass
+    return sys.executable
+
+
+def ensure_watcher():
+    """Start the owner-client waterfall bridge once; it answers approvals/questions queued by respond."""
+    try:
+        script = HOME / ".agent-pocket" / "dsh_remote_events.py"
+        if not script.exists():
+            return
+        with open(REMOTE_LOCK, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                pid = int(REMOTE_PID.read_text().strip())
+                os.kill(pid, 0)
+                cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                                     capture_output=True, text=True, timeout=5).stdout
+                if "dsh_remote_events.py" in cmd:
+                    return
+            except Exception:
+                pass
+            log = open(HOME / ".agent-pocket" / "dsh-remote-events.log", "a")
+            p = subprocess.Popen([_websocket_python(), str(script)], stdin=subprocess.DEVNULL,
+                                 stdout=log, stderr=log, start_new_session=True)
+            REMOTE_PID.write_text(str(p.pid))
+            try:
+                REMOTE_REPLIES.write_text("[]")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def read_remote_pending(session_id=None):
+    try:
+        with open(REMOTE_PENDING) as f:
+            events = (json.load(f).get("events") or {})
+        out = list(events.values())
+        if session_id is not None:
+            out = [e for e in out if e.get("sessionId") == session_id]
+        return out
+    except Exception:
+        return []
+
+
+def queue_remote_reply(event_id, value):
+    with open(REMOTE_LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(REMOTE_REPLIES) as f:
+                replies = json.load(f)
+            if not isinstance(replies, list):
+                replies = []
+        except Exception:
+            replies = []
+        replies.append({"eventId": event_id, "value": value})
+        tmp = str(REMOTE_REPLIES) + ".tmp." + str(os.getpid())
+        with open(tmp, "w") as f:
+            json.dump(replies, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, REMOTE_REPLIES)
+
+
 def main(argv):
     if len(argv) < 2:
         print(json.dumps({"ok": False, "error": "usage: dsh_host_api.py prompt|sessions|state|events|history|cancel ..."}))
         return 0
     cmd = argv[1]
+    ensure_watcher()
     try:
         opener, jar = make_opener()
         if not has_host_cookie(jar):
@@ -343,6 +484,14 @@ def main(argv):
             print(json.dumps({"ok": True, "accepted": bool(value.get("accepted")) if isinstance(value, dict) else True}))
         elif cmd == "sessions":
             print(json.dumps(list_sessions(opener, jar)))
+        elif cmd == "catalog":
+            print(json.dumps({"ok": True, "catalog": rpc(opener, jar, "models/catalog", {})}))
+        elif cmd == "set-model":
+            sid, provider, model = argv[2], argv[3], argv[4]
+            value = rpc(opener, jar, "session/selectModel", {"request": {
+                "sessionId": sid, "provider": provider, "model": model,
+            }})
+            print(json.dumps({"ok": True, "selected": value.get("selected") if isinstance(value, dict) else None}))
         elif cmd == "state":
             sid = argv[2]
             value = rpc(opener, jar, "session/state", {"request": {"sessionId": sid}})
@@ -352,6 +501,7 @@ def main(argv):
                 "active": bool(value.get("active")),
                 "cursor": value.get("cursor"),
                 "pending": value.get("pendingInput") or [],
+                "remotePending": read_remote_pending(sid),
             }))
         elif cmd == "events":
             sid = argv[2]
@@ -361,9 +511,30 @@ def main(argv):
             sid = argv[2]
             n = int(argv[3]) if len(argv) > 3 else 200
             before = int(argv[4]) if len(argv) > 4 else None
-            out = events_after(opener, jar, sid, -1, include_user=True, max_messages=n, before_seq=before)
+            try:
+                out = events_after(opener, jar, sid, -1, include_user=True, max_messages=n, before_seq=before)
+            except Exception:
+                recs, more, cur = history_local(sid, n, before)
+                out = events_after(opener, jar, sid, -1, include_user=True, max_messages=n,
+                                   records=recs, has_more=more, cursor_override=cur)
+                out["localFallback"] = True
             out.update(session_info(opener, jar, sid))
             print(json.dumps(out))
+        elif cmd == "history-local":
+            sid = argv[2]
+            n = int(argv[3]) if len(argv) > 3 else 200
+            before = int(argv[4]) if len(argv) > 4 else None
+            recs, more, cur = history_local(sid, n, before)
+            out = events_after(opener, jar, sid, -1, include_user=True, max_messages=n,
+                               records=recs, has_more=more, cursor_override=cur)
+            out["localFallback"] = True
+            print(json.dumps(out))
+        elif cmd == "respond":
+            eid = argv[2]
+            value = json.loads(base64.b64decode(argv[3]).decode("utf-8"))
+            ensure_watcher()
+            queue_remote_reply(eid, value)
+            print(json.dumps({"ok": True, "queued": True, "eventId": eid}))
         elif cmd == "cancel":
             sid = argv[2]
             value = rpc(opener, jar, "session/cancel", {"request": {"sessionId": sid}})

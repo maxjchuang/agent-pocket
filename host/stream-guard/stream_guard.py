@@ -587,6 +587,8 @@ def main():
         if len(a) >= 4: args.append(a[3])
         return cmd_dsh(args)
     if a[0] == "dsh-sessions": return cmd_dsh(["sessions"])
+    if a[0] == "dsh-catalog": return cmd_dsh(["catalog"])
+    if a[0] == "dsh-select-model" and len(a) >= 4: return cmd_dsh(["set-model", a[1], a[2], a[3]])
     if a[0] == "dsh-history" and len(a) >= 2:
         args = ["history", a[1], a[2] if len(a) >= 3 else "200"]
         if len(a) >= 4: args.append(a[3])
@@ -594,6 +596,7 @@ def main():
     if a[0] == "dsh-state" and len(a) >= 2: return cmd_dsh(["state", a[1]])
     if a[0] == "dsh-events" and len(a) >= 2: return cmd_dsh(["events", a[1], a[2] if len(a) >= 3 else "0"])
     if a[0] == "dsh-cancel" and len(a) >= 2: return cmd_dsh(["cancel", a[1]])
+    if a[0] == "dsh-respond" and len(a) >= 3: return cmd_dsh(["respond", a[1], a[2]])
     if a[0] == "clear-image": return cmd_clear_image()
     if a[0] == "image-reset": return cmd_image_reset()
     if a[0] == "image-append" and len(a) >= 2: return cmd_image_append(a[1])

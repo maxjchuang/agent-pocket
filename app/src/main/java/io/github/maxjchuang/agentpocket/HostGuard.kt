@@ -115,6 +115,12 @@ object HostGuard {
     suspend fun dshSessions(server: Server): JSONObject =
         dshCall(server, "sessions", 30_000)
 
+    suspend fun dshCatalog(server: Server): JSONObject =
+        dshCall(server, "catalog", 30_000)
+
+    suspend fun dshSelectModel(server: Server, sessionId: String, provider: String, model: String): JSONObject =
+        dshCall(server, "select-model $sessionId $provider $model", 30_000)
+
     suspend fun dshHistory(server: Server, sessionId: String, messages: Int = 200, before: Long? = null): JSONObject =
         dshCall(server, "history $sessionId $messages" + (before?.let { " $it" } ?: ""), 45_000)
 
@@ -136,6 +142,12 @@ object HostGuard {
 
     suspend fun dshCancel(server: Server, sessionId: String): JSONObject =
         dshCall(server, "cancel $sessionId", 20_000)
+
+    /** Queue an answer to a desktop-owned approval/question waterfall; the host bridge posts it with the live clientId. */
+    suspend fun dshRespond(server: Server, eventId: String, valueJson: String): JSONObject {
+        val b64 = Base64.encodeToString(valueJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return dshCall(server, "respond $eventId $b64", 20_000)
+    }
 
     /** 自动把 Moonlight PIN 提交给宿主机 Sunshine 管理页（localhost:47990），免去手机打开管理页。 */
     suspend fun sunshinePin(server: Server, pin: String): JSONObject {

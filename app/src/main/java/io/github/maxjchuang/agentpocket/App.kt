@@ -262,14 +262,13 @@ class AppState(context: Context) {
         val s = server ?: return emptyList()
         val now = System.currentTimeMillis() / 1000
         return Dsh.sessions.mapIndexed { idx, ds ->
-            val conv = Dsh.convs[ds.id]
-            val st = if (conv?.running == true) "running" else "done"
+            val st = Dsh.stateOf(ds.id)
             HostSession(s, SessionItem(
                 id = ds.id,
                 title = Dsh.titleFor(ds.id),
                 project = ds.project,
                 state = st,
-                model = Dsh.modelLabel,
+                model = Dsh.modelFor(ds.id),
                 cwd = ds.cwd,
                 updatedAt = now - idx * 3600L,
                 recencyAt = now - idx * 3600L,
