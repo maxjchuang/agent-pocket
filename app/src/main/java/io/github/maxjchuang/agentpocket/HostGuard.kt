@@ -114,8 +114,8 @@ object HostGuard {
     suspend fun dshSessions(server: Server): JSONObject =
         dshCall(server, "sessions", 30_000)
 
-    suspend fun dshHistory(server: Server, sessionId: String, messages: Int = 200): JSONObject =
-        dshCall(server, "history $sessionId $messages", 45_000)
+    suspend fun dshHistory(server: Server, sessionId: String, messages: Int = 200, before: Long? = null): JSONObject =
+        dshCall(server, "history $sessionId $messages" + (before?.let { " $it" } ?: ""), 45_000)
 
     suspend fun dshState(server: Server, sessionId: String): JSONObject =
         dshCall(server, "state $sessionId", 20_000)

@@ -31,6 +31,7 @@ data class DshMessage(
     val kind: String = "text",
     val detail: String = "",
     val status: String = "",
+    val images: List<String> = emptyList(),   // data:image/...;base64,...（ACP image block 或 host attachment）
 )
 
 data class DshPermission(
@@ -39,6 +40,7 @@ data class DshPermission(
     val toolCallId: String,
     val title: String,
     val options: List<Pair<String, String>>,   // optionId → 中文按钮名
+    val detail: String = "",
 )
 
 data class DshConv(
@@ -71,6 +73,12 @@ object Dsh {
     val titles = mutableStateMapOf<String, String>()
     val historyLoading = mutableStateMapOf<String, Boolean>()
     val historyError = mutableStateMapOf<String, String>()
+    val historyHasMore = mutableStateMapOf<String, Boolean>()
+    val historyOldestSeq = mutableStateMapOf<String, Long>()
+    val historyLoadingOlder = mutableStateMapOf<String, Boolean>()
+    val historyCursor = mutableStateMapOf<String, Long>()
+    val hostPending = mutableStateMapOf<String, String>()
+    val modelBySession = mutableStateMapOf<String, String>()
     private val hostRunning = mutableStateMapOf<String, Boolean>()
 
     private var serverRef: Server? = null
@@ -103,8 +111,14 @@ object Dsh {
         active.clear()
         hostOwned.clear()
         hostRunning.clear()
+        hostPending.clear()
         historyLoading.clear()
         historyError.clear()
+        historyHasMore.clear()
+        historyOldestSeq.clear()
+        historyLoadingOlder.clear()
+        historyCursor.clear()
+        modelBySession.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         scope.launch { connect(s) }
@@ -120,8 +134,17 @@ object Dsh {
         active.clear()
         hostOwned.clear()
         hostRunning.clear()
+        hostPending.clear()
         historyLoading.clear()
         historyError.clear()
+        historyHasMore.clear()
+        historyOldestSeq.clear()
+        historyLoadingOlder.clear()
+        historyCursor.clear()
+        modelBySession.clear()
+        convs.clear()
+        sessions.clear()
+        titles.clear()
         pending.values.forEach { it.cancel() }
         pending.clear()
         lineBuf = StringBuilder()
@@ -164,13 +187,23 @@ object Dsh {
     }
 
     private fun onProcessExit(reason: String) {
+        val wasConnected = connected
         if (connected || connecting) error = reason
         connected = false
+        active.clear()
         val it = pending.entries.iterator()
         while (it.hasNext()) {
             val en = it.next()
             en.value.cancel()
             it.remove()
+        }
+        // Unexpected ACP exit: clear session ownership and retry once after a short delay.
+        if (wasConnected) {
+            scope.launch {
+                delay(2000)
+                val s = serverRef
+                if (s != null && !connected && !connecting) ensureConnected(s)
+            }
         }
     }
 
@@ -249,15 +282,25 @@ object Dsh {
         if (!connected) return
         loadingSessions = true
         try {
-            val res = request("session/list", JSONObject(), 20_000)
-            val arr = res.optJSONArray("sessions") ?: JSONArray()
             val list = ArrayList<DshSession>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("sessionId", "")
-                if (id.isEmpty()) continue
-                list.add(DshSession(id, o.optString("cwd", "")))
-            }
+            val seen = HashSet<String>()
+            var cursor: String? = null
+            var pages = 0
+            do {
+                val params = JSONObject()
+                if (cursor != null) params.put("cursor", cursor)
+                val res = request("session/list", params, 20_000)
+                val arr = res.optJSONArray("sessions") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("sessionId", "")
+                    if (id.isEmpty() || !seen.add(id)) continue
+                    list.add(DshSession(id, o.optString("cwd", "")))
+                }
+                val next = res.optString("nextCursor", "")
+                cursor = next.takeIf { it.isNotBlank() && it != cursor }
+                pages++
+            } while (cursor != null && pages < 20)
             sessions.clear(); sessions.addAll(list)
             // ACP session/list 会过滤掉 DSH 桌面版当前已加载/活跃的会话；
             // 通过桌面版 host API 的 session/list 补上（含“CodeX 桌面版监控插件”这类当前会话）。
@@ -276,6 +319,41 @@ object Dsh {
      * 打开会话时回放历史：DSH ACP 没有 session/load，只能通过桌面版 host 的
      * session/events 读取最近消息（包含 user/assistant/tool/thought）。
      */
+    private fun historyMessages(j: JSONObject): List<DshMessage> {
+        val arr = j.optJSONArray("messages") ?: return emptyList()
+        val hist = ArrayList<DshMessage>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "")
+            val role = o.optString("role", "")
+            val text = o.optString("text", "")
+            val detail = o.optString("detail", "")
+            if (id.isBlank() || role.isBlank() || (text.isBlank() && detail.isBlank())) continue
+            val imgs = ArrayList<String>()
+            o.optJSONArray("images")?.let { ia ->
+                for (k in 0 until ia.length()) ia.optString(k, "").takeIf { it.isNotBlank() }?.let { imgs.add(it) }
+            }
+            hist.add(DshMessage(id, role, text, detail = detail, status = o.optString("status", ""), images = imgs))
+        }
+        return hist
+    }
+
+    private fun prettyModel(id: String): String {
+        if (id.isBlank()) return ""
+        return when {
+            id.contains("deepseek-v4.1-flash") -> "DeepSeek-V4.1-Flash"
+            id.contains("deepseek-v4") -> "DeepSeek-V4"
+            else -> id
+        }
+    }
+
+    private fun applyHistoryInfo(sessionId: String, j: JSONObject) {
+        val usage = j.optString("usage", "")
+        val model = prettyModel(j.optString("model", ""))
+        if (model.isNotBlank()) modelBySession[sessionId] = model
+        if (usage.isNotBlank()) updateConv(sessionId) { it.copy(usage = usage) }
+    }
+
     suspend fun loadHistory(server: Server, sessionId: String) {
         if (historyLoading[sessionId] == true) return
         if (!convs[sessionId]?.messages.isNullOrEmpty()) return
@@ -287,17 +365,7 @@ object Dsh {
                 historyError[sessionId] = j.optString("error", "").ifBlank { "读取历史失败" }
                 return
             }
-            val arr = j.optJSONArray("messages") ?: JSONArray()
-            val hist = ArrayList<DshMessage>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id", "")
-                val role = o.optString("role", "")
-                val text = o.optString("text", "")
-                val detail = o.optString("detail", "")
-                if (id.isBlank() || role.isBlank() || (text.isBlank() && detail.isBlank())) continue
-                hist.add(DshMessage(id, role, text, detail = detail, status = o.optString("status", "")))
-            }
+            val hist = historyMessages(j)
             if (hist.isEmpty()) {
                 historyError[sessionId] = "没有可显示的历史消息"
                 return
@@ -308,10 +376,44 @@ object Dsh {
             for (m in hist) if (m.id !in ids) merged.add(m)
             merged.addAll(cur)
             updateConv(sessionId) { it.copy(messages = merged, error = null) }
+            historyHasMore[sessionId] = j.optBoolean("hasMore", false)
+            historyOldestSeq[sessionId] = j.optLong("oldestSeq", -1L)
+            historyCursor[sessionId] = j.optLong("cursor", -1L)
+            applyHistoryInfo(sessionId, j)
         } catch (e: Exception) {
             historyError[sessionId] = msg(e)
         } finally {
             historyLoading[sessionId] = false
+        }
+    }
+
+    /** 向上翻页加载更早的历史消息（session/events beforeSeq）。 */
+    suspend fun loadOlderHistory(server: Server, sessionId: String) {
+        if (historyLoadingOlder[sessionId] == true) return
+        if (historyHasMore[sessionId] != true) return
+        val before = historyOldestSeq[sessionId] ?: return
+        if (before <= 0L) return
+        historyLoadingOlder[sessionId] = true
+        try {
+            val j = HostGuard.dshHistory(server, sessionId, 200, before)
+            if (!j.optBoolean("ok", false)) {
+                historyError[sessionId] = j.optString("error", "").ifBlank { "读取更早历史失败" }
+                return
+            }
+            val hist = historyMessages(j)
+            val cur = convs[sessionId]?.messages ?: emptyList()
+            val ids = cur.map { it.id }.toSet()
+            val older = hist.filter { it.id !in ids }
+            updateConv(sessionId) { it.copy(messages = older + cur) }
+            historyHasMore[sessionId] = j.optBoolean("hasMore", false)
+            val old = j.optLong("oldestSeq", -1L)
+            if (old > 0L) historyOldestSeq[sessionId] = old
+            historyError.remove(sessionId)
+            applyHistoryInfo(sessionId, j)
+        } catch (e: Exception) {
+            historyError[sessionId] = msg(e)
+        } finally {
+            historyLoadingOlder[sessionId] = false
         }
     }
 
@@ -333,6 +435,8 @@ object Dsh {
                 host.add(DshSession(id, cwd)); hostIds.add(id)
                 val title = o.optString("title", "")
                 if (title.isNotBlank()) titles[id] = title
+                val model = o.optString("model", "")
+                if (model.isNotBlank()) modelBySession[id] = prettyModel(model)
                 hostRunning[id] = o.optBoolean("running", false)
             }
             if (host.isEmpty()) return
@@ -349,7 +453,7 @@ object Dsh {
         if (list.isEmpty()) return
         titlesLoading = true
         try {
-            val ids = list.take(30).joinToString(",") { it.id }
+            val ids = list.take(80).joinToString(",") { it.id }
             val script = "python3 - <<'PY'\n" +
                 "import os,glob,subprocess,json\n" +
                 "ids = '$ids'.split(',')\n" +
@@ -393,10 +497,29 @@ object Dsh {
         return if (se != null) se.project + " · " + se.id.take(8) else sessionId.take(12)
     }
 
+    fun isRunning(sessionId: String): Boolean =
+        convs[sessionId]?.running == true || hostRunning[sessionId] == true
+
     fun stateOf(sessionId: String): String = when {
-        convs[sessionId]?.running == true || hostRunning[sessionId] == true -> "running"
-        !convs[sessionId]?.pending.isNullOrEmpty() -> "waiting"
+        !convs[sessionId]?.pending.isNullOrEmpty() || !hostPending[sessionId].isNullOrBlank() -> "waiting"
+        isRunning(sessionId) -> "running"
         else -> "done"
+    }
+
+    fun modelFor(sessionId: String): String =
+        modelBySession[sessionId]?.takeIf { it.isNotBlank() } ?: modelLabel ?: "DeepSeek-V4-Pro"
+
+    fun pendingTextFor(sessionId: String): String {
+        val raw = hostPending[sessionId].orEmpty()
+        if (raw.isBlank()) return ""
+        return raw.split("|").joinToString("、") {
+            when (it) {
+                "approval" -> "批准操作"
+                "question" -> "回答问题"
+                "other" -> "处理输入"
+                else -> it
+            }
+        }
     }
 
     fun usageOf(sessionId: String): String? = convs[sessionId]?.usage
@@ -412,7 +535,7 @@ object Dsh {
 
     fun send(server: Server, sessionId: String, text: String) {
         if (text.isBlank()) return
-        if (convs[sessionId]?.running == true) return
+        if (isRunning(sessionId)) return
         val se = sessions.firstOrNull { it.id == sessionId }
         addUserMessage(sessionId, text)
         updateConv(sessionId) { it.copy(running = true, error = null) }
@@ -464,6 +587,49 @@ object Dsh {
         pollHostSession(server, sessionId, start)
     }
 
+    private fun updateHostPending(sessionId: String, st: JSONObject) {
+        val arr = st.optJSONArray("pending")
+        val parts = ArrayList<String>()
+        if (arr != null) for (i in 0 until arr.length()) {
+            val p = arr.optString(i, "")
+            if (p.isNotBlank()) parts.add(p)
+        }
+        if (parts.isEmpty()) hostPending.remove(sessionId) else hostPending[sessionId] = parts.joinToString("|")
+    }
+
+    /** Apply mirrored host events; shared by send polling and the open-session host watcher. */
+    private fun applyHostMessages(sessionId: String, arr: JSONArray?): Boolean {
+        if (arr == null) return false
+        val existing = convs[sessionId]?.messages ?: emptyList()
+        val cur = existing.toMutableList()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "")
+            val text = o.optString("text", "")
+            val detail = o.optString("detail", "")
+            if (id.isEmpty() || (text.isEmpty() && detail.isEmpty())) continue
+            val status = o.optString("status", "")
+            val imgs = ArrayList<String>()
+            o.optJSONArray("images")?.let { ia ->
+                for (k in 0 until ia.length()) ia.optString(k, "").takeIf { it.isNotBlank() }?.let { imgs.add(it) }
+            }
+            val idx = cur.indexOfLast { it.id == id }
+            if (idx >= 0) {
+                val old = cur[idx]
+                val next = old.copy(text = text.ifBlank { old.text },
+                    detail = detail.ifBlank { old.detail }, status = status.ifBlank { old.status },
+                    images = if (imgs.isEmpty()) old.images else (old.images + imgs).distinct())
+                if (next != old) { cur[idx] = next; changed = true }
+            } else {
+                cur.add(DshMessage(id, o.optString("role", "agent"), text, detail = detail, status = status, images = imgs))
+                changed = true
+            }
+        }
+        if (changed) updateConv(sessionId) { it.copy(messages = cur) }
+        return changed
+    }
+
     /** Mirror a host-owned turn back into the Android conversation via session/events polling. */
     private suspend fun pollHostSession(server: Server, sessionId: String, startSeq: Long) {
         var after = startSeq
@@ -473,31 +639,7 @@ object Dsh {
             val ev = HostGuard.dshEvents(server, sessionId, after)
             if (ev.optBoolean("ok", false)) {
                 val arr = ev.optJSONArray("messages") ?: JSONArray()
-                val existing = convs[sessionId]?.messages ?: emptyList()
-                val cur = existing.toMutableList()
-                var changed = false
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optString("id", "")
-                    val text = o.optString("text", "")
-                    if (id.isEmpty() || text.isEmpty()) continue
-                    val detail = o.optString("detail", "")
-                    val status = o.optString("status", "")
-                    val idx = cur.indexOfLast { it.id == id }
-                    if (idx >= 0) {
-                        val old = cur[idx]
-                        val next = old.copy(text = text.ifBlank { old.text },
-                            detail = detail.ifBlank { old.detail }, status = status.ifBlank { old.status })
-                        if (next != old) { cur[idx] = next; changed = true }
-                    } else {
-                        cur.add(DshMessage(id, o.optString("role", "agent"), text, detail = detail, status = status))
-                        changed = true
-                    }
-                }
-                if (changed) {
-                    updateConv(sessionId) { it.copy(messages = cur) }
-                    sawActivity = true
-                }
+                if (applyHostMessages(sessionId, arr)) sawActivity = true
                 val curSeq = ev.optLong("cursor", after)
                 if (curSeq > after) after = curSeq
             }
@@ -508,12 +650,46 @@ object Dsh {
             }
             val running = st.optBoolean("running", false)
             if (running) sawActivity = true
+            hostRunning[sessionId] = running
+            updateHostPending(sessionId, st)
             updateConv(sessionId) { it.copy(running = running) }
             if (!running && sawActivity) break
             if (!running && !sawActivity && System.currentTimeMillis() - started > 30_000) {
                 updateConv(sessionId) { it.copy(error = "DSH 桌面版没有开始处理这条消息") }
                 break
             }
+            delay(1000)
+        }
+    }
+
+    /**
+     * Open-session live watcher for desktop-owned sessions. Unlike sendViaHost's poll,
+     * this keeps mirroring events and running/pending state for as long as the chat screen is visible.
+     */
+    suspend fun watchHost(server: Server, sessionId: String) {
+        if (active.contains(sessionId)) return
+        var cursor = historyCursor[sessionId] ?: -1L
+        var failures = 0
+        while (scope.isActive) {
+            val st = HostGuard.dshState(server, sessionId)
+            if (!st.optBoolean("ok", false)) {
+                failures++
+                if (failures >= 3) break
+                delay(1500)
+                continue
+            }
+            failures = 0
+            val running = st.optBoolean("running", false)
+            hostRunning[sessionId] = running
+            updateHostPending(sessionId, st)
+            if (cursor < 0) cursor = st.optLong("cursor", 0)
+            val ev = HostGuard.dshEvents(server, sessionId, cursor)
+            if (ev.optBoolean("ok", false)) {
+                applyHostMessages(sessionId, ev.optJSONArray("messages"))
+                val cur = ev.optLong("cursor", cursor)
+                if (cur > cursor) cursor = cur
+            }
+            updateConv(sessionId) { it.copy(running = running) }
             delay(1000)
         }
     }
@@ -560,11 +736,15 @@ object Dsh {
     fun cancel(sessionId: String) {
         scope.launch {
             try {
-                if (hostOwned.contains(sessionId)) {
+                if (hostOwned.contains(sessionId) || hostRunning[sessionId] == true || !hostPending[sessionId].isNullOrBlank()) {
                     val s = serverRef ?: return@launch
                     val r = HostGuard.dshCancel(s, sessionId)
                     if (!r.optBoolean("ok", false)) {
                         updateConv(sessionId) { it.copy(error = "停止失败：${r.optString("error", "unknown")}") }
+                    } else {
+                        hostRunning[sessionId] = false
+                        hostPending.remove(sessionId)
+                        updateConv(sessionId) { it.copy(running = false) }
                     }
                     return@launch
                 }
@@ -577,9 +757,12 @@ object Dsh {
         if (configOptions == null) return
         var chosen: String? = null
         var chosenName: String? = null
+        var current: String? = null
+        var currentName: String? = null
         for (i in 0 until configOptions.length()) {
             val c = configOptions.optJSONObject(i) ?: continue
             if (c.optString("id") != "model") continue
+            val cur = c.optString("currentValue", "")
             val groups = c.optJSONArray("options") ?: continue
             for (g in 0 until groups.length()) {
                 val grp = groups.optJSONObject(g) ?: continue
@@ -588,6 +771,7 @@ object Dsh {
                     val o = opts.optJSONObject(j) ?: continue
                     val v = o.optString("value", "")
                     val n = o.optString("name", "")
+                    if (cur.isNotBlank() && v == cur) { current = v; currentName = n }
                     if (v.contains("deepseek-account")) {
                         if (chosen == null) { chosen = v; chosenName = n }
                         if (n.contains("Pro", ignoreCase = true)) { chosen = v; chosenName = n }
@@ -595,12 +779,20 @@ object Dsh {
                 }
             }
         }
+        // 尊重用户/桌面版当前选择；只有没有 currentValue 时才回退到原来的 Pro 选择。
+        if (current != null) { chosen = current; chosenName = currentName }
         if (chosen == null) return
-        try {
-            request("session/set_config_option", JSONObject().put("sessionId", sessionId)
-                .put("configId", "model").put("value", chosen), 15_000)
-            modelLabel = chosenName
-        } catch (_: Exception) { }
+        if (chosen != current) {
+            try {
+                request("session/set_config_option", JSONObject().put("sessionId", sessionId)
+                    .put("configId", "model").put("value", chosen), 15_000)
+            } catch (_: Exception) { }
+        }
+        val label = chosenName?.takeIf { it.isNotBlank() } ?: prettyModel(chosen)
+        if (label.isNotBlank()) {
+            modelBySession[sessionId] = label
+            modelLabel = label
+        }
     }
 
     private fun updateConv(sessionId: String, f: (DshConv) -> DshConv) {
@@ -616,10 +808,18 @@ object Dsh {
         when (up.optString("sessionUpdate")) {
             "agent_message_chunk" -> {
                 val content = up.optJSONObject("content") ?: return
-                if (content.optString("type") != "text") return
-                val text = content.optString("text", "")
-                if (text.isEmpty()) return
-                appendChunk(sid, up.optString("messageId", "msg"), "agent", text)
+                val mid = up.optString("messageId", "msg")
+                when (content.optString("type")) {
+                    "text" -> {
+                        val text = content.optString("text", "")
+                        if (text.isNotEmpty()) appendChunk(sid, mid, "agent", text)
+                    }
+                    "image" -> {
+                        val data = content.optString("data", "")
+                        val mime = content.optString("mimeType", "image/png")
+                        if (data.isNotEmpty()) appendImage(sid, mid, "agent", "data:$mime;base64,$data")
+                    }
+                }
             }
             "agent_thought_chunk" -> {
                 val content = up.optJSONObject("content") ?: return
@@ -650,14 +850,22 @@ object Dsh {
                 if (id.isEmpty()) return
                 val content = up.optJSONArray("content")
                 val sb = StringBuilder()
+                val imgs = ArrayList<String>()
                 if (content != null) for (i in 0 until content.length()) {
                     val c = content.optJSONObject(i) ?: continue
                     val inner = c.optJSONObject("content") ?: continue
-                    if (inner.optString("type") == "text") {
-                        val text = inner.optString("text", "")
-                        if (text.isNotEmpty()) {
-                            if (sb.isNotEmpty()) sb.append("\n")
-                            sb.append(text)
+                    when (inner.optString("type")) {
+                        "text" -> {
+                            val text = inner.optString("text", "")
+                            if (text.isNotEmpty()) {
+                                if (sb.isNotEmpty()) sb.append("\n")
+                                sb.append(text)
+                            }
+                        }
+                        "image" -> {
+                            val data = inner.optString("data", "")
+                            val mime = inner.optString("mimeType", "image/png")
+                            if (data.isNotEmpty()) imgs.add("data:$mime;base64,$data")
                         }
                     }
                 }
@@ -675,10 +883,11 @@ object Dsh {
                             text = title.ifBlank { old.text },
                             detail = detail.ifBlank { old.detail },
                             status = status.ifBlank { old.status },
+                            images = if (imgs.isEmpty()) old.images else (old.images + imgs).distinct(),
                         )
                         c.copy(messages = msgs)
-                    } else if (title.isNotBlank() || detail.isNotBlank()) {
-                        c.copy(messages = c.messages + DshMessage(key, "tool", title.ifBlank { "工具" }, "tool", detail = detail, status = status))
+                    } else if (title.isNotBlank() || detail.isNotBlank() || imgs.isNotEmpty()) {
+                        c.copy(messages = c.messages + DshMessage(key, "tool", title.ifBlank { "工具" }, "tool", detail = detail, status = status, images = imgs))
                     } else c
                 }
             }
@@ -704,6 +913,20 @@ object Dsh {
         }
     }
 
+    private fun appendImage(sessionId: String, mid: String, role: String, dataUrl: String) {
+        updateConv(sessionId) { c ->
+            val idx = c.messages.indexOfLast { it.id == mid && it.role == role }
+            if (idx >= 0) {
+                val msgs = c.messages.toMutableList()
+                val old = msgs[idx]
+                msgs[idx] = old.copy(images = (old.images + dataUrl).distinct())
+                c.copy(messages = msgs)
+            } else {
+                c.copy(messages = c.messages + DshMessage(mid, role, "", images = listOf(dataUrl)))
+            }
+        }
+    }
+
     private fun handlePermission(idVal: Any, params: JSONObject) {
         val sid = params.optString("sessionId")
         val toolCall = params.optJSONObject("toolCall")
@@ -723,12 +946,18 @@ object Dsh {
             if (oid.isNotEmpty()) options.add(oid to label)
         }
         val rid = (idVal as? Number)?.toInt() ?: -1
+        val raw = toolCall?.opt("rawInput") ?: toolCall?.opt("content")
+        val detail = if (raw == null || raw == JSONObject.NULL) "" else raw.toString()
         updateConv(sid) { c ->
-            c.copy(pending = c.pending + DshPermission(rid, sid, callId, title, options))
+            c.copy(pending = c.pending + DshPermission(rid, sid, callId, title, options, detail))
         }
     }
 
     fun respondPermission(perm: DshPermission, optionId: String) {
+        if (!connected) {
+            updateConv(perm.sessionId) { it.copy(error = "DeepSeek Harness 未连接，无法回复权限请求") }
+            return
+        }
         updateConv(perm.sessionId) { c -> c.copy(pending = c.pending.filterNot { it.requestId == perm.requestId }) }
         sendRaw(JSONObject().put("jsonrpc", "2.0").put("id", perm.requestId)
             .put("result", JSONObject().put("outcome", JSONObject().put("outcome", "selected").put("optionId", optionId))))

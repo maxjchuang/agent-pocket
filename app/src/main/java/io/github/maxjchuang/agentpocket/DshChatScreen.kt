@@ -74,17 +74,21 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val hostName = app.server?.displayName ?: ""
     val messages = conv?.messages ?: emptyList()
     val pending = conv?.pending ?: emptyList()
-    val running = conv?.running == true
+    val running = Dsh.isRunning(sessionId)
     val groups = remember(messages, running) { dshTurnGroups(messages, running) }
     val listState = rememberLazyListState()
     val histLoading = Dsh.historyLoading[sessionId] == true
     val histError = Dsh.historyError[sessionId]
+    val hasOlder = Dsh.historyHasMore[sessionId] == true
+    val olderLoading = Dsh.historyLoadingOlder[sessionId] == true
+    val hostPending = Dsh.pendingTextFor(sessionId)
 
     BackHandler { app.threadId = null }
 
     LaunchedEffect(sessionId, app.server?.base) {
         val srv = app.server ?: return@LaunchedEffect
         if (Dsh.convs[sessionId]?.messages.isNullOrEmpty()) Dsh.loadHistory(srv, sessionId)
+        if (!Dsh.activeCached(sessionId)) Dsh.watchHost(srv, sessionId)
     }
 
     LaunchedEffect(groups.size, pending.size, groups.lastOrNull()?.process?.size) {
@@ -198,7 +202,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        Text(Dsh.modelLabel ?: "DeepSeek-V4-Pro", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(Dsh.modelFor(sessionId), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Spacer(Modifier.weight(1f))
                     conv?.usage?.let { u ->
@@ -237,7 +241,31 @@ fun DshChatScreen(app: AppState, sessionId: String) {
                     }
                 }
             }
+            if (messages.isNotEmpty() && (hasOlder || olderLoading || histError != null)) {
+                item(key = "older") {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (olderLoading) Text("正在加载更早消息…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else if (hasOlder) TextButton(onClick = {
+                            val srv = app.server ?: return@TextButton
+                            scope.launch { Dsh.loadOlderHistory(srv, sessionId) }
+                        }) { Text("加载更早消息", fontSize = 13.sp) }
+                        if (histError != null) Text("加载更早失败：$histError", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
             itemsIndexed(groups, key = { _, g -> g.key }) { _, g -> DshTurnGroupView(g) }
+            if (hostPending.isNotBlank()) {
+                item(key = "hostpending") {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(StateColors.waitingBg).border(1.dp, StateColors.waitingLine, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Text("DSH 桌面版正在等你处理：$hostPending", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StateColors.waiting)
+                        Text("该请求由桌面版会话持有，请到电脑上的 DSH 窗口批准或回答。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
             itemsIndexed(pending, key = { i, p -> "perm-$i-${p.requestId}" }) { _, p -> DshPermissionCard(p) }
             conv?.error?.let { e -> item(key = "err") { ErrorBanner(e) } }
             Dsh.error?.let { e ->
@@ -290,15 +318,18 @@ private fun dshTurnGroups(messages: List<DshMessage>, running: Boolean): List<Ds
 private fun DshTurnGroupView(g: DshTurnGroup) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         g.user?.let { m ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text(
-                    m.text,
-                    fontSize = 14.5.sp,
-                    lineHeight = 22.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
-                )
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                if (m.text.isNotBlank()) {
+                    Text(
+                        m.text,
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.widthIn(max = 288.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 13.dp, vertical = 9.dp),
+                    )
+                }
+                if (m.images.isNotEmpty()) DshMessageImages(m, Modifier.widthIn(max = 288.dp))
             }
         }
         if (g.process.isNotEmpty()) {
@@ -312,8 +343,9 @@ private fun DshTurnGroupView(g: DshTurnGroup) {
         }
         g.replies.forEach { m ->
             Column {
-                MarkdownView(m.text)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { CopyButton(m.text) }
+                if (m.text.isNotBlank()) MarkdownView(m.text)
+                if (m.images.isNotEmpty()) DshMessageImages(m)
+                if (m.text.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { CopyButton(m.text) }
             }
         }
     }
@@ -363,8 +395,9 @@ private fun DshThoughtBlock(m: DshMessage) {
             Spacer(Modifier.width(5.dp))
             Text("思考", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (open && m.text.isNotBlank()) {
-            MarkdownView(m.text, compact = true, modifier = Modifier.padding(start = 17.dp, top = 3.dp))
+        if (open) {
+            if (m.text.isNotBlank()) MarkdownView(m.text, compact = true, modifier = Modifier.padding(start = 17.dp, top = 3.dp))
+            if (m.images.isNotEmpty()) DshMessageImages(m, Modifier.padding(start = 17.dp, top = 3.dp))
         }
     }
 }
@@ -373,7 +406,7 @@ private fun DshThoughtBlock(m: DshMessage) {
 private fun DshToolCard(m: DshMessage) {
     val cs = MaterialTheme.colorScheme
     var open by rememberSaveable(m.id) { mutableStateOf(false) }
-    val hasDetail = m.detail.isNotBlank()
+    val hasDetail = m.detail.isNotBlank() || m.images.isNotEmpty()
     val status = when (m.status) {
         "completed" -> "完成"
         "failed" -> "失败"
@@ -392,9 +425,18 @@ private fun DshToolCard(m: DshMessage) {
                 Text(status, fontSize = 11.sp, color = if (m.status == "failed") StateColors.failed else cs.onSurfaceVariant)
             }
         }
-        if (open && hasDetail) {
+        if (open && m.detail.isNotBlank()) {
             CodeBlock(m.detail, lang = "工具详情", compact = true, modifier = Modifier.padding(top = 5.dp))
         }
+        if (open && m.images.isNotEmpty()) DshMessageImages(m, Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+private fun DshMessageImages(m: DshMessage, modifier: Modifier = Modifier) {
+    if (m.images.isEmpty()) return
+    Column(modifier = modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        m.images.forEach { url -> MarkdownImage(url, "图片", compact = true) }
     }
 }
 
@@ -411,6 +453,7 @@ private fun DshPermissionCard(p: DshPermission) {
             Text("等你批准 · DeepSeek Harness", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StateColors.waiting)
         }
         Text(p.title, fontSize = 15.sp, fontWeight = FontWeight(650), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 7.dp))
+        if (p.detail.isNotBlank()) CodeBlock(p.detail, lang = "工具输入", compact = true, modifier = Modifier.padding(top = 6.dp))
         Text("需要你允许才能继续这个工具调用。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((oid, label) in p.options) {

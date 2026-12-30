@@ -149,14 +149,20 @@ def message_from_assistant(seq, msg):
     return out
 
 
-def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=200):
-    value = rpc(opener, jar, "session/events", {
-        "request": {
-            "address": {"kind": "session", "sessionId": sid},
-            "maxMessages": max_messages,
-        }
-    })
+def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=200, before_seq=None):
+    req = {
+        "address": {"kind": "session", "sessionId": sid},
+        "maxMessages": max_messages,
+    }
+    if before_seq is not None:
+        req["beforeSeq"] = before_seq
+    value = rpc(opener, jar, "session/events", {"request": req})
     records = value.get("records") or []
+    seqs = []
+    for rec in records:
+        if isinstance(rec, dict) and isinstance(rec.get("event"), dict):
+            try: seqs.append(int(rec["event"].get("seq")))
+            except Exception: pass
     messages = []
     tools = {}
     for rec in records:
@@ -179,6 +185,7 @@ def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=2
                 if not isinstance(src, dict) or src.get("kind") != "user":
                     continue
                 texts = []
+                images = []
                 for part in (data.get("content") or []):
                     if not isinstance(part, dict):
                         continue
@@ -189,9 +196,21 @@ def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=2
                             texts.append(t)
                     elif pt == "image":
                         texts.append("[图片]")
+                        att = part.get("attachment")
+                        try:
+                            av = rpc(opener, jar, "session/attachment", {"request": {"sessionId": sid, "attachment": att}})
+                            raw = av.get("data") or ""
+                            mt = (att.get("mediaType") if isinstance(att, dict) else None) or "image/png"
+                            if raw:
+                                images.append("data:%s;base64,%s" % (mt, raw))
+                        except Exception:
+                            pass
                 text = "\n".join(texts).strip()
-                if text:
-                    messages.append({"id": f"h{seq}-u0", "role": "user", "text": text})
+                if text or images:
+                    msg = {"id": f"h{seq}-u0", "role": "user", "text": text}
+                    if images:
+                        msg["images"] = images
+                    messages.append(msg)
         elif typ == "assistant/message":
             messages.extend(message_from_assistant(seq, data.get("message")))
         elif typ == "tool/call":
@@ -224,7 +243,8 @@ def events_after(opener, jar, sid, after_seq, include_user=False, max_messages=2
                 messages.append(msg)
         # user/message is deliberately skipped: the Android app already echoes the
         # optimistic user message, and host-side user events would duplicate it.
-    return {"ok": True, "cursor": value.get("cursor"), "messages": messages}
+    return {"ok": True, "cursor": value.get("cursor"), "messages": messages,
+            "hasMore": bool(value.get("hasMore")), "oldestSeq": min(seqs) if seqs else None}
 
 
 def list_sessions(opener, jar):
@@ -250,14 +270,37 @@ def list_sessions(opener, jar):
         pv = ((it.get("projections") or {}).get("values") or {})
         if pv.get("subagent"):
             continue
+        ms = pv.get("modelSelection") or {}
+        m = ms.get("next") or ms.get("lastUsed") or {}
         out.append({
             "id": sid,
             "cwd": it.get("cwd") or "",
             "title": pv.get("title") or "",
+            "model": m.get("model") or "",
             "running": bool(it.get("running")),
             "updatedAt": int(it.get("updatedAt") or 0),
         })
     return {"ok": True, "sessions": out}
+
+
+def session_info(opener, jar, sid):
+    """Read context occupancy and selected model from DSH projections (host history has no ACP usage updates)."""
+    try:
+        v = rpc(opener, jar, "session/projections", {"request": {"sessionId": sid}})
+        pv = v.get("values") or {}
+        cp = pv.get("contextPressure") or {}
+        ms = pv.get("modelSelection") or {}
+        m = ms.get("next") or ms.get("lastUsed") or {}
+        used = cp.get("pressureTokens")
+        if used is None:
+            used = cp.get("projectedTokens")
+        size = cp.get("contextWindow")
+        out = {"model": m.get("model") or "", "provider": m.get("provider") or ""}
+        if isinstance(used, (int, float)) and isinstance(size, (int, float)) and size > 0:
+            out["usage"] = "%d/%d" % (int(used), int(size))
+        return out
+    except Exception:
+        return {}
 
 
 def main(argv):
@@ -300,7 +343,10 @@ def main(argv):
         elif cmd == "history":
             sid = argv[2]
             n = int(argv[3]) if len(argv) > 3 else 200
-            print(json.dumps(events_after(opener, jar, sid, -1, include_user=True, max_messages=n)))
+            before = int(argv[4]) if len(argv) > 4 else None
+            out = events_after(opener, jar, sid, -1, include_user=True, max_messages=n, before_seq=before)
+            out.update(session_info(opener, jar, sid))
+            print(json.dumps(out))
         elif cmd == "cancel":
             sid = argv[2]
             value = rpc(opener, jar, "session/cancel", {"request": {"sessionId": sid}})

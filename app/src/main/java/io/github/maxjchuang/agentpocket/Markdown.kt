@@ -411,7 +411,7 @@ private val IMAGE_CLIENT = OkHttpClient.Builder()
     .build()
 
 @Composable
-private fun MarkdownImage(url: String, alt: String, compact: Boolean) {
+fun MarkdownImage(url: String, alt: String, compact: Boolean) {
     val cs = MaterialTheme.colorScheme
     var bmp by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(url) { mutableStateOf(false) }
