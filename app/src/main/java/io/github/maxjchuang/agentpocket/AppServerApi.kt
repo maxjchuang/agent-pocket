@@ -528,7 +528,8 @@ object AppServerApi {
         if (idx >= 0 && text.contains("# Files mentioned by the user:")) {
             return text.substring(idx + marker.length).trim()
         }
-        return text
+        // 用户消息常以换行结尾；不 trim 会让 Text 多出一整行，气泡底部出现空白。
+        return text.trim()
     }
 
     private fun userFileMentions(text: String): List<String> {
