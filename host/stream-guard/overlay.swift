@@ -42,6 +42,7 @@ func logLine(_ msg: String) {
 
 var clocks: [NSTextField] = []
 var dates: [NSTextField] = []
+var buttonWindows: [LockWindow] = []
 
 for screen in NSScreen.screens {
     let w = screen.frame.width
@@ -54,8 +55,10 @@ for screen in NSScreen.screens {
     win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
     win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     win.sharingType = .none
-    win.ignoresMouseEvents = false
-    win.acceptsMouseMovedEvents = true
+    // 主遮罩必须对鼠标完全透明：Moonlight/Sunshine 通过 CGEvent 注入的点击
+    // 会命中最上层窗口，若遮罩接收鼠标事件，手机上的所有点击都会被遮罩吞掉。
+    win.ignoresMouseEvents = true
+    win.acceptsMouseMovedEvents = false
     // Sunshine 的 macOS ScreenCaptureKit 采集器会按标题 + 空 bundle id 排除系统隐私指示器窗口；
     // 用同样的特征让锁屏遮罩不进入手机串流（本程序是裸可执行文件，bundle id 为空）。
     win.title = "StatusIndicator"
@@ -115,20 +118,6 @@ for screen in NSScreen.screens {
         content.addSubview(sub)
     }
 
-    // 宿主机本地退出入口：不再只靠隐藏的 ⌃⌥⌘U 热键。按钮 + Esc 都触发系统 Touch ID/密码验证。
-    let unlockButton = NSButton(title: "退出串流锁屏", target: localUnlockTarget, action: #selector(ActionTarget.fire))
-    unlockButton.isBordered = false
-    unlockButton.wantsLayer = true
-    unlockButton.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.82).cgColor
-    unlockButton.layer?.cornerRadius = 24
-    unlockButton.layer?.masksToBounds = true
-    unlockButton.contentTintColor = .white
-    unlockButton.font = NSFont.systemFont(ofSize: 18, weight: .medium)
-    unlockButton.frame = NSRect(x: (w - 240) / 2, y: 60, width: 240, height: 48)
-    unlockButton.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
-    unlockButton.keyEquivalent = "\u{1b}"
-    content.addSubview(unlockButton)
-
     let unlockHint = NSTextField(labelWithString: "按 Esc 或点击按钮，退出并回到系统锁屏")
     unlockHint.font = NSFont.systemFont(ofSize: 13, weight: .regular)
     unlockHint.textColor = NSColor(calibratedWhite: 0.78, alpha: 0.95)
@@ -138,6 +127,36 @@ for screen in NSScreen.screens {
     content.addSubview(unlockHint)
 
     win.orderFrontRegardless()
+
+    // 本地退出按钮放到独立的底部小窗口：主遮罩 click-through 后，只有这块小区域
+    // 还会拦截点击，既不影响手机控制，又保留宿主机本地退出入口。
+    let bw = LockWindow(contentRect: NSRect(x: screen.frame.minX + (w - 260) / 2, y: screen.frame.minY + 48, width: 260, height: 64),
+                        styleMask: [.borderless], backing: .buffered, defer: false)
+    bw.isReleasedWhenClosed = false
+    bw.backgroundColor = .clear
+    bw.isOpaque = false
+    bw.hasShadow = false
+    bw.level = win.level
+    bw.collectionBehavior = win.collectionBehavior
+    bw.sharingType = .none
+    bw.ignoresMouseEvents = false
+    bw.title = "StatusIndicator"
+    let bcontent = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 64))
+    bw.contentView = bcontent
+    let unlockButton = NSButton(title: "退出串流锁屏", target: localUnlockTarget, action: #selector(ActionTarget.fire))
+    unlockButton.isBordered = false
+    unlockButton.wantsLayer = true
+    unlockButton.layer?.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 0.82).cgColor
+    unlockButton.layer?.cornerRadius = 24
+    unlockButton.layer?.masksToBounds = true
+    unlockButton.contentTintColor = .white
+    unlockButton.font = NSFont.systemFont(ofSize: 18, weight: .medium)
+    unlockButton.frame = NSRect(x: 10, y: 8, width: 240, height: 48)
+    unlockButton.autoresizingMask = [.width, .height]
+    unlockButton.keyEquivalent = "\u{1b}"
+    bcontent.addSubview(unlockButton)
+    bw.orderFrontRegardless()
+    buttonWindows.append(bw)
 }
 
 // 宿主机本地退出：按 ⌃⌥⌘U / Esc / 点击遮罩按钮都只是退出遮罩并回到 macOS 系统锁屏，
