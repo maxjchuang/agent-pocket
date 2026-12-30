@@ -2,6 +2,7 @@ import Cocoa
 import CoreGraphics
 import Carbon
 import LocalAuthentication
+import Darwin
 
 final class LockWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -14,7 +15,7 @@ final class ActionTarget: NSObject {
     @objc func fire() { action() }
 }
 
-let localUnlockTarget = ActionTarget { requestLocalUnlock() }
+let localUnlockTarget = ActionTarget { requestLocalExit() }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -128,7 +129,7 @@ for screen in NSScreen.screens {
     unlockButton.keyEquivalent = "\u{1b}"
     content.addSubview(unlockButton)
 
-    let unlockHint = NSTextField(labelWithString: "按 Esc 或点击按钮，在本机退出串流锁屏")
+    let unlockHint = NSTextField(labelWithString: "按 Esc 或点击按钮，退出并回到系统锁屏")
     unlockHint.font = NSFont.systemFont(ofSize: 13, weight: .regular)
     unlockHint.textColor = NSColor(calibratedWhite: 0.78, alpha: 0.95)
     unlockHint.alignment = .center
@@ -139,53 +140,64 @@ for screen in NSScreen.screens {
     win.orderFrontRegardless()
 }
 
-// 宿主机本地解锁（权限高于手机）：按 ⌃⌥⌘U 触发系统 Touch ID / 密码验证。
-// 成功后在宿主机直接移除遮罩、恢复光标，并清除 relock 标记（之后断开不会再自动锁回）。
+// 宿主机本地退出：按 ⌃⌥⌘U / Esc / 点击遮罩按钮都只是退出遮罩并回到 macOS 系统锁屏，
+// 不在宿主机直接认证解锁（避免绕过系统登录）。之后仍需系统 Touch ID / 密码解锁。
 let hotKeySignature: OSType = 0x4150554E // 'APUN'
 var hotKeyRef: EventHotKeyRef?
 var hotKeyRefEsc: EventHotKeyRef?
 var authInProgress = false
 
-func clearRelockAfterLocalUnlock() {
+func markOverlayGoneAfterLocalExit() {
     let statePath = baseDir + "/stream-guard-state.json"
     if let data = FileManager.default.contents(atPath: statePath),
        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
         var next = obj
         next["locked"] = false
-        next["relock"] = false
+        // 不清 relock：手机断开串流时仍按原规则保持/恢复锁屏。
         if let out = try? JSONSerialization.data(withJSONObject: next, options: [.prettyPrinted, .sortedKeys]) {
             try? out.write(to: URL(fileURLWithPath: statePath))
         }
     }
-    try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-relock")
+    try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-overlay.pid")
+    CGDisplayShowCursor(CGMainDisplayID())
+    exit(0)
 }
 
-func requestLocalUnlock() {
+func lockSystemScreen() -> Bool {
+    // 直接调用 macOS 的锁屏 API，不依赖辅助功能权限（overlay 由 node 链路启动，hostctl 的 AX 可能不可用）。
+    if let h = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/A/login", RTLD_NOW),
+       let sym = dlsym(h, "SACLockScreenImmediate") {
+        typealias LockFn = @convention(c) () -> Void
+        let fn = unsafeBitCast(sym, to: LockFn.self)
+        fn()
+        return true
+    }
+    // 旧系统兜底：hostctl lock（如果该进程有辅助功能权限）。
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: baseDir + "/stream-guard-hostctl")
+    p.arguments = ["lock"]
+    do {
+        try p.run()
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    } catch {
+        return false
+    }
+}
+
+func requestLocalExit() {
     guard !authInProgress else { return }
     authInProgress = true
-    logLine("local unlock requested")
-    let ctx = LAContext()
-    ctx.localizedCancelTitle = "取消"
-    ctx.localizedFallbackTitle = "输入密码"
-    var err: NSError?
-    if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) {
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁宿主机屏幕") { success, error in
-            DispatchQueue.main.async {
-                authInProgress = false
-                if success {
-                    logLine("local unlock authenticated")
-                    clearRelockAfterLocalUnlock()
-                    try? FileManager.default.removeItem(atPath: baseDir + "/stream-guard-overlay.pid")
-                    CGDisplayShowCursor(CGMainDisplayID())
-                    exit(0)
-                } else {
-                    logLine("local unlock cancelled/failed: \(error?.localizedDescription ?? "")")
-                }
-            }
-        }
-    } else {
+    logLine("local exit requested -> system lock")
+    if !lockSystemScreen() {
         authInProgress = false
-        logLine("local unlock unavailable: \(err?.localizedDescription ?? "")")
+        logLine("local exit failed: system lock unavailable")
+        return
+    }
+    logLine("local exit: system lock requested")
+    // 等系统锁屏接管画面后再退出遮罩，避免露出桌面。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+        markOverlayGoneAfterLocalExit()
     }
 }
 
@@ -202,7 +214,7 @@ func installLocalUnlockHotKey() {
         guard let event = event else { return noErr }
         var hk = EventHotKeyID(signature: 0, id: 0)
         GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
-        if hk.signature == hotKeySignature { requestLocalUnlock() }
+        if hk.signature == hotKeySignature { requestLocalExit() }
         return noErr
     }, 1, &spec, nil, nil)
 }
