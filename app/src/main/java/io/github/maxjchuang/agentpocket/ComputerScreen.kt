@@ -477,14 +477,12 @@ private fun ScreenPane(app: AppState, server: Server) {
         if (state == "preparing" || state == "connecting" || state == "live") w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    LaunchedEffect(server.base) { runCatching { HostGuard.sync(server) } }
-    LaunchedEffect(state) {
-        // 宿主机本地解锁（⌃⌥⌘U）后状态文件会变，live 期间轮询同步，让手机页脚也及时显示「未锁定」。
-        if (state == "live") {
-            while (true) {
-                delay(2500)
-                runCatching { HostGuard.sync(server) }
-            }
+    LaunchedEffect(server.base) {
+        // 电脑页一直轮询宿主机状态：Mac 原生锁屏可能在 App 停留在本页时发生；
+        // 只在 live 时轮询会让 hostLocked 过期，页面仍显示“开始串流”而不会走指纹解锁。
+        while (true) {
+            runCatching { HostGuard.sync(server) }
+            delay(2500)
         }
     }
     LaunchedEffect(state) { if (state != "live" && fullscreen) fullscreen = false }
@@ -516,28 +514,46 @@ private fun ScreenPane(app: AppState, server: Server) {
     }
     fun beginStreamingFromIdle() {
         val act = activity ?: return
+        if (unlocking) return
+        scope.launch {
+            // 点击瞬间再同步一次，避免刚锁屏/刚解锁的 2.5s 轮询窗口内走错分支。
+            runCatching { HostGuard.sync(server) }
+            if (HostGuard.hostLocked) {
+                val pw = app.store.hostPassword()
+                if (pw.isBlank()) { app.showToast("先到「我的 → 串流隐私」填写宿主机锁屏密码"); return@launch }
+                promptFingerprint(act, onSuccess = {
+                    scope.launch {
+                        unlocking = true
+                        val ok = HostGuard.unlockHost(server, pw)
+                        unlocking = false
+                        if (ok) {
+                            app.showToast("宿主机已解锁")
+                            if (MoonlightStream.isPaired(server)) MoonlightStream.connect(act, server) else MoonlightStream.beginPairing(server)
+                        } else app.showToast(HostGuard.error ?: "宿主机解锁失败")
+                    }
+                }, onError = { app.showToast(it) })
+            } else {
+                if (MoonlightStream.isPaired(server)) MoonlightStream.connect(act, server)
+                else MoonlightStream.beginPairing(server)
+            }
+        }
+    }
+    fun handleLockClick() {
+        val act = activity ?: return
+        if (unlocking) return
         if (HostGuard.hostLocked) {
             val pw = app.store.hostPassword()
             if (pw.isBlank()) { app.showToast("先到「我的 → 串流隐私」填写宿主机锁屏密码"); return }
-            if (unlocking) return
             promptFingerprint(act, onSuccess = {
                 scope.launch {
                     unlocking = true
                     val ok = HostGuard.unlockHost(server, pw)
                     unlocking = false
-                    if (ok) {
-                        app.showToast("宿主机已解锁")
-                        if (MoonlightStream.isPaired(server)) MoonlightStream.connect(act, server) else MoonlightStream.beginPairing(server)
-                    } else app.showToast(HostGuard.error ?: "宿主机解锁失败")
+                    app.showToast(if (ok) "宿主机已解锁" else (HostGuard.error ?: "宿主机解锁失败"))
                 }
             }, onError = { app.showToast(it) })
-        } else {
-            if (MoonlightStream.isPaired(server)) scope.launch { MoonlightStream.connect(act, server) }
-            else MoonlightStream.beginPairing(server)
+            return
         }
-    }
-    fun handleLockClick() {
-        val act = activity ?: return
         if (!HostGuard.applied) return
         if (HostGuard.locked) {
             promptFingerprint(act, onSuccess = {
@@ -769,9 +785,13 @@ private fun ScreenPane(app: AppState, server: Server) {
             )
             if (HostGuard.applied) {
                 Text(
-                    if (HostGuard.locked) "已锁屏 · 指纹解锁" else "未锁定 · 点击锁定",
+                    when {
+                        HostGuard.hostLocked -> "宿主机已锁屏 · 指纹解锁"
+                        HostGuard.locked -> "已锁屏 · 指纹解锁"
+                        else -> "未锁定 · 点击锁定"
+                    },
                     fontSize = 11.5.sp, fontWeight = FontWeight(600),
-                    color = if (HostGuard.locked) StateColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (HostGuard.locked || HostGuard.hostLocked) StateColors.waiting else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable { handleLockClick() }.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             } else {
@@ -994,7 +1014,14 @@ private fun MoonlightFullscreen(
                     }
                     Spacer(Modifier.weight(1f))
                     if (HostGuard.applied) {
-                        ScreenPill(if (HostGuard.locked) "指纹解锁" else "锁定", onClick = onLockClick)
+                        ScreenPill(
+                            when {
+                                HostGuard.hostLocked -> "宿主机锁屏 · 解锁"
+                                HostGuard.locked -> "指纹解锁"
+                                else -> "锁定"
+                            },
+                            onClick = onLockClick,
+                        )
                         Spacer(Modifier.width(8.dp))
                     }
                     ScreenPill("键盘", onClick = onKeyboard)
