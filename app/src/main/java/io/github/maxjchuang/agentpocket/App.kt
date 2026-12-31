@@ -337,11 +337,8 @@ class AppState(context: Context) {
                     cur = server
                 }
             }
-            // 同一 token 的历史 IP 已由 Store 合并；再清掉其他确认连不上的旧记录。
-            val keep = server?.base
-            for (s in list) {
-                if (!ok.containsKey(s.base) && s.base != keep) store.remove(s.base)
-            }
+            // 同一台机器的历史 IP 由 Store 按 token 合并/替换；不要因为某台机器这次不在线
+            // 就把它整台从列表里删掉——手机切网络/VPN 时其他机器会短暂离线，但还需要保留。
             // 刷新当前机器名字（initialize 可能刚自动命名 Mac/Devbox），并固定单机范围。
             val fresh = store.servers()
             cur = server?.let { now -> fresh.firstOrNull { it.base == now.base } } ?: cur
