@@ -113,6 +113,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
     val running = Dsh.isRunning(sessionId)
     val groups = remember(messages, running) { dshTurnGroups(messages, running) }
     val listState = rememberLazyListState()
+    ImeAutoScrollToBottom(listState)
     val histLoading = Dsh.historyLoading[sessionId] == true
     val histError = Dsh.historyError[sessionId]
     val hasOlder = Dsh.historyHasMore[sessionId] == true
@@ -131,7 +132,7 @@ fun DshChatScreen(app: AppState, sessionId: String) {
 
     LaunchedEffect(groups.size, pending.size, groups.lastOrNull()?.process?.size) {
         if (groups.isNotEmpty()) {
-            runCatching { listState.scrollToItem((groups.size + pending.size).coerceAtLeast(0)) }
+            runCatching { scrollChatToBottom(listState) }
         }
     }
 

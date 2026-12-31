@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -83,6 +86,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +103,33 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * 滚到列表的最末尾（不是最后一项的顶部）。
+ * 最后一条回复可能是一整张大表格，比视口还高；scrollToItem(last) 只会把表格顶部放到顶部，
+ * 真正的末尾仍在键盘/输入栏后面。给一个足够大的 offset，让 LazyColumn 自己截到最大可滚动距离。
+ */
+internal suspend fun scrollChatToBottom(listState: LazyListState) {
+    val last = listState.layoutInfo.totalItemsCount - 1
+    if (last >= 0) listState.scrollToItem(last, 1_000_000)
+}
+
+/**
+ * 键盘弹出后列表视口会变矮；保持之前滚动位置的话，最后一条消息会被新输入栏/键盘盖住。
+ * IME 一出现就滚到列表末尾，让整段会话内容跟着顶上去。
+ */
+@Composable
+internal fun ImeAutoScrollToBottom(listState: LazyListState) {
+    val density = LocalDensity.current
+    val imeHeight = WindowInsets.ime.getBottom(density)
+    // 键盘是逐帧变高的：用高度做 key，动画期间旧协程会被取消，等最终高度稳定后再滚。
+    LaunchedEffect(imeHeight) {
+        if (imeHeight > 0) {
+            delay(180)
+            try { scrollChatToBottom(listState) } catch (_: Exception) { }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +153,7 @@ fun ChatScreen(app: AppState, threadId: String) {
     var chosenModel by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenEffort by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    ImeAutoScrollToBottom(listState)
     val snackbarHost = remember { SnackbarHostState() }
 
     BackHandler { app.threadId = null }
@@ -169,7 +201,7 @@ fun ChatScreen(app: AppState, threadId: String) {
                 }
                 if (goBottom) {
                     delay(50)
-                    if (entries.isNotEmpty()) listState.scrollToItem(entries.size - 1 + if (hasMore) 1 else 0)
+                    if (entries.isNotEmpty()) scrollChatToBottom(listState)
                     wantBottom = false
                 }
                 firstLoadDone = true
@@ -292,7 +324,7 @@ fun ChatScreen(app: AppState, threadId: String) {
     LaunchedEffect(streamingText.length) {
         // 正在流式输出：始终跟到最新文字（用户手动上翻时下一段再跟回来）
         if (streamingText.isNotBlank() && shownEntries.isNotEmpty()) {
-            listState.scrollToItem(streamLastIndex)
+            scrollChatToBottom(listState)
         }
     }
 
